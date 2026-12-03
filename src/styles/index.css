@@ -46,6 +46,7 @@ body {
   color: var(--text-primary);
   font-family: var(--abi-font-family);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 .skip-link {
@@ -1365,8 +1366,160 @@ a {
   border-radius: 8px;
 }
 
+/* Mobile-First Responsive Touch Targets (48px minimum) & Pop-Out Quiz Positive Feedback */
+.app-shell {
+  overflow-x: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.navicon-btn,
+.comfort-trigger-btn,
+.btn,
+.task-pill-btn,
+.drawer-nav-item,
+.quiz-opt,
+.sync-item {
+  min-height: 48px;
+}
+
+.btn-sm {
+  min-height: 44px;
+}
+
+.icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.step-dot {
+  min-width: 38px;
+  min-height: 38px;
+}
+
+/* Pop-Out Positive Quiz Feedback Toast / Card */
+.quiz-popout-card {
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--bg-teal-soft);
+  border: 2px solid var(--teal-primary);
+  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: calmPopIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes calmPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.quiz-popout-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--teal-hover);
+}
+
+.quiz-gentle-card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--amber-soft);
+  border: 1.5px solid var(--amber-border);
+  color: var(--amber-text);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Quiet Mode reduces motion across the entire UI */
+[data-quiet-mode='true'] *,
+[data-quiet-mode='true'] *::before,
+[data-quiet-mode='true'] *::after {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Mobile-first viewport tuning (375px-430px) */
+@media (max-width: 640px) {
+  .top-header-inner {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .header-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .course-pill-trigger {
+    max-width: 106px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .comfort-trigger-btn span {
+    display: none;
+  }
+
+  .comfort-trigger-btn {
+    padding: 8px 12px;
+  }
+
+  .page-canvas {
+    padding: 18px 14px 48px;
+    gap: 16px;
+  }
+
+  .page-card {
+    padding: 18px 16px;
+    border-radius: 18px;
+  }
+
+  .giant-mic-wrap {
+    width: 216px;
+    height: 216px;
+  }
+
+  .mic-halo-ring.ring-1 {
+    width: 184px;
+    height: 184px;
+  }
+
+  .mic-halo-ring.ring-2 {
+    width: 212px;
+    height: 212px;
+  }
+
+  .giant-mic-btn {
+    width: 156px;
+    height: 156px;
+  }
+
+  .stage-btn-row {
+    width: 100%;
+  }
+
+  .stage-btn-row .task-pill-btn {
+    flex: 1 1 calc(50% - 8px);
+    justify-content: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .giant-mic-wrap.active .mic-halo-ring {
+  .giant-mic-wrap.active .mic-halo-ring,
+  .quiz-popout-card {
     animation: none;
   }
   .live-waveform.active .wave-bar {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignJustify,
+  Bell,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -38,28 +39,27 @@ export const NAV_ROUTES: Array<{
   { path: '/plan', label: 'Curve & App Sync', icon: <CalendarClock size={18} aria-hidden="true" /> },
 ];
 
+const ASSET_BASE = import.meta.env.BASE_URL || '/';
+
 /** Official Hey, ABI! Logo Components */
-export const AbiLogoIcon: React.FC<{ size?: number }> = ({ size = 34 }) => (
+export const AbiLogoIcon: React.FC<{ height?: number }> = ({ height = 38 }) => (
   <img
-    src="/abi-logo-icon.png"
-    alt="Hey, ABI! logo"
-    width={size}
-    height={size}
+    src={`${ASSET_BASE}Hey%20ABI%20Logo.png`}
+    alt="Hey, ABI logo"
     style={{
-      width: size,
-      height: size,
-      borderRadius: Math.round(size * 0.24),
-      objectFit: 'cover',
+      height,
+      width: 'auto',
+      objectFit: 'contain',
       display: 'block',
       flexShrink: 0,
     }}
   />
 );
 
-export const AbiLogoWordmark: React.FC<{ height?: number }> = ({ height = 34 }) => (
+export const AbiLogoWordmark: React.FC<{ height?: number }> = ({ height = 40 }) => (
   <img
-    src="/abi-logo-wordmark.png"
-    alt="Hey, ABI!"
+    src={`${ASSET_BASE}Hey%20ABI%20Logo%20and%20Title.png`}
+    alt="Hey, ABI — Assistive-Based Intelligence"
     style={{
       height,
       width: 'auto',
@@ -195,7 +195,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
               onClick={(e) => handleLinkClick(e, '/')}
               aria-label="Hey, ABI! Home"
             >
-              <AbiLogoWordmark height={34} />
+              <AbiLogoWordmark height={42} />
             </a>
 
             <button
@@ -368,6 +368,28 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                       <span className="toggle-knob" />
                     </button>
                   </label>
+
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <Bell size={14} color="#0F766E" aria-hidden="true" />
+                      Gentle Quiz Chime
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.soundEffects && !settings.quietMode}
+                      disabled={settings.quietMode}
+                      className={`toggle-switch ${settings.soundEffects && !settings.quietMode ? 'on' : ''}`}
+                      onClick={() =>
+                        onChangeSettings({
+                          ...settings,
+                          soundEffects: !settings.soundEffects,
+                        })
+                      }
+                    >
+                      <span className="toggle-knob" />
+                    </button>
+                  </label>
                 </div>
 
                 <button
@@ -400,7 +422,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
         aria-hidden={!drawerOpen}
       >
         <div className="drawer-top">
-          <AbiLogoWordmark height={30} />
+          <AbiLogoWordmark height={36} />
           <button
             type="button"
             className="icon-btn"

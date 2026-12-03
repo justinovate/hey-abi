@@ -22,6 +22,7 @@ export interface AccessibilitySettings {
   letterSpacing: LetterSpacingPreset;
   calmReadingMode: boolean;
   quietMode: boolean;
+  soundEffects: boolean;
 }
 
 export type ConceptVisualKind = 'flow' | 'cycle' | 'balance' | 'layers' | 'anchor';

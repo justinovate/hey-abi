@@ -27,13 +27,23 @@ import { CourseStudyPage } from './pages/CourseStudyPage';
 import { CourseQuizPage } from './pages/CourseQuizPage';
 import { LearningPlanSyncPage } from './pages/LearningPlanSyncPage';
 
-const A11Y_STORAGE_KEY = 'hey_abi_a11y_v3';
+const A11Y_STORAGE_KEY = 'hey_abi_a11y_v4';
 const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v4';
-const COURSES_META_KEY = 'hey_abi_courses_meta_v1';
+const WORKSPACES_STORAGE_KEY = 'hey_abi_workspaces_v1';
 const VALID_ROUTES: AppRoute[] = ['/', '/study', '/quiz', '/plan'];
 
-function parseRoute(pathname: string): AppRoute {
-  const clean = pathname.replace(/\/+$/, '') || '/';
+const BASE_PREFIX = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+
+function parseRoute(pathname: string, hash = ''): AppRoute {
+  if (hash && hash.startsWith('#/')) {
+    const hashRoute = hash.slice(1).replace(/\/+$/, '') || '/';
+    if (VALID_ROUTES.includes(hashRoute as AppRoute)) return hashRoute as AppRoute;
+  }
+  const stripped =
+    BASE_PREFIX && pathname.startsWith(BASE_PREFIX)
+      ? pathname.slice(BASE_PREFIX.length) || '/'
+      : pathname;
+  const clean = stripped.replace(/\/+$/, '') || '/';
   return (VALID_ROUTES.includes(clean as AppRoute) ? clean : '/') as AppRoute;
 }
 
@@ -44,6 +54,7 @@ const DEFAULT_A11Y: AccessibilitySettings = {
   letterSpacing: 'normal',
   calmReadingMode: false,
   quietMode: false,
+  soundEffects: true,
 };
 
 function loadSavedA11y(): AccessibilitySettings {
@@ -93,11 +104,14 @@ function loadSavedCommands(): VoiceCommandConfig[] {
 
 function loadInitialCourses(): CourseWorkspace[] {
   try {
-    const raw = localStorage.getItem(COURSES_META_KEY);
+    const raw = localStorage.getItem(WORKSPACES_STORAGE_KEY);
     if (raw) {
-      const meta = JSON.parse(raw) as Array<{ id: string; name: string; code: string }>;
-      if (Array.isArray(meta) && meta.length > 0) {
-        return meta.map((m) => createEmptyCourseWorkspace(m.id, m.name, m.code));
+      const saved = JSON.parse(raw) as CourseWorkspace[];
+      if (Array.isArray(saved) && saved.length > 0) {
+        return saved.map((c) => ({
+          ...createEmptyCourseWorkspace(c.id, c.name, c.code),
+          ...c,
+        }));
       }
     }
   } catch {
@@ -111,7 +125,9 @@ function loadInitialCourses(): CourseWorkspace[] {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname));
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseRoute(window.location.pathname, window.location.hash)
+  );
   const [a11y, setA11y] = useState<AccessibilitySettings>(loadSavedA11y);
   const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadSavedCommands);
 
@@ -162,16 +178,25 @@ export default function App() {
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     setRoute(nextRoute);
-    if (window.location.pathname !== nextRoute) {
-      window.history.pushState({}, '', nextRoute);
+    const fullPath = `${BASE_PREFIX}${nextRoute === '/' ? '/' : nextRoute}`;
+    if (window.location.pathname !== fullPath) {
+      try {
+        window.history.pushState({}, '', fullPath);
+      } catch {
+        window.location.hash = nextRoute;
+      }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   useEffect(() => {
-    const onPopState = () => setRoute(parseRoute(window.location.pathname));
+    const onPopState = () => setRoute(parseRoute(window.location.pathname, window.location.hash));
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
   }, []);
 
   useEffect(() => {
@@ -192,10 +217,16 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const meta = courses.map(({ id, name, code }) => ({ id, name, code }));
-      localStorage.setItem(COURSES_META_KEY, JSON.stringify(meta));
+      // Persist isolated workspaces cleanly (strip large binary blobs so mobile localStorage never overflows)
+      const light = courses.map((c) => ({
+        ...c,
+        attachedFile: c.attachedFile
+          ? { ...c.attachedFile, base64: undefined, dataUrl: undefined }
+          : null,
+      }));
+      localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(light));
     } catch {
-      // ignore
+      // ignore storage quota limits
     }
   }, [courses]);
 
@@ -442,7 +473,7 @@ export default function App() {
   const engineLabel = forceOffline ? 'Offline' : isGeminiActive ? 'Gemini' : 'Offline';
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-quiet-mode={a11y.quietMode ? 'true' : 'false'}>
       <AppShellChrome
         currentRoute={route}
         onNavigate={navigate}
@@ -549,17 +580,29 @@ export default function App() {
           <CourseQuizPage
             course={activeCourse}
             quietMode={a11y.quietMode}
+            soundEffects={a11y.soundEffects}
+            onToggleSoundEffects={() =>
+              setA11y((prev) => ({ ...prev, soundEffects: !prev.soundEffects }))
+            }
             onSelectOption={(qId, idx) =>
               updateActiveCourse((prev) => ({
                 ...prev,
                 quizSelections: { ...prev.quizSelections, [qId]: idx },
               }))
             }
+            onClearOption={(qId) =>
+              updateActiveCourse((prev) => {
+                const next = { ...prev.quizSelections };
+                delete next[qId];
+                return { ...prev, quizSelections: next };
+              })
+            }
             onResetQuiz={() =>
               updateActiveCourse((prev) => ({ ...prev, quizSelections: {} }))
             }
             onSpeakQuestion={(id, text) => speakIfAudible([{ id, text }])}
             onGoToStudy={() => navigate('/study')}
+            onGoToPlan={() => navigate('/plan')}
           />
         )}
 

@@ -177,11 +177,9 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
       {isAwake && (
         <div className="abi-greeting-card" role="status">
           <img
-            src="/abi-logo-icon.png"
+            src={`${import.meta.env.BASE_URL || '/'}Hey%20ABI%20Logo.png`}
             alt="Hey, ABI!"
-            width={36}
-            height={36}
-            style={{ width: 36, height: 36, borderRadius: 9, objectFit: 'cover' }}
+            style={{ height: 48, width: 'auto', objectFit: 'contain' }}
           />
           <p className="abi-spoken-text readable-surface">&ldquo;{abiResponseText}&rdquo;</p>
           {lastHeard && (

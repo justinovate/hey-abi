@@ -81,6 +81,59 @@ export function playGentleChime(): void {
   }
 }
 
+/** Soft, low-gain two-tone marimba/bell chime (sine + triangle harmonic) for correct quiz recall */
+export function playCorrectAnswerChime(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const tones = [
+      { freq: 587.33, start: 0, dur: 0.32 }, // D5
+      { freq: 880.0, start: 0.13, dur: 0.46 }, // A5 (calm open fifth)
+    ];
+
+    tones.forEach(({ freq, start, dur }) => {
+      const oscSine = ctx.createOscillator();
+      const oscTri = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      oscSine.type = 'sine';
+      oscTri.type = 'triangle';
+      oscSine.frequency.setValueAtTime(freq, now + start);
+      oscTri.frequency.setValueAtTime(freq * 2, now + start);
+
+      const triGain = ctx.createGain();
+      triGain.gain.setValueAtTime(0.18, now + start);
+
+      gain.gain.setValueAtTime(0.0001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.065, now + start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+      oscSine.connect(gain);
+      oscTri.connect(triGain);
+      triGain.connect(gain);
+      gain.connect(ctx.destination);
+
+      oscSine.start(now + start);
+      oscTri.start(now + start);
+      oscSine.stop(now + start + dur + 0.02);
+      oscTri.stop(now + start + dur + 0.02);
+    });
+
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 950);
+  } catch {
+    // Ignore autoplay blocks gracefully
+  }
+}
+
 export function isWakeWordOnly(utterance: string): boolean {
   const normalized = utterance
     .toLowerCase()
