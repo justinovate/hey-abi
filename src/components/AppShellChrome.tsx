@@ -24,6 +24,7 @@ import {
   DriveConfig,
   FontPreset,
   FontSizePreset,
+  ThemePreset,
 } from '../types/abi';
 
 export type AppRoute = '/' | '/study' | '/quiz' | '/plan';
@@ -271,6 +272,28 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                   >
                     <X size={14} aria-hidden="true" />
                   </button>
+                </div>
+
+                <div className="form-field">
+                  <label>Theme</label>
+                  <div className="seg-control" style={{ width: '100%' }}>
+                    {(
+                      [
+                        { id: 'sunlit', label: 'Sunlit' },
+                        { id: 'dark', label: 'Dark' },
+                      ] as Array<{ id: ThemePreset; label: string }>
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        style={{ flex: 1 }}
+                        className={`seg-btn ${settings.theme === t.id ? 'active' : ''}`}
+                        onClick={() => onChangeSettings({ ...settings, theme: t.id })}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="form-field">

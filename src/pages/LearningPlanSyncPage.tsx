@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BellRing,
   Calendar,
@@ -8,26 +8,33 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FolderSync,
   GraduationCap,
   Laptop,
   Loader2,
   Notebook,
   Presentation,
+  RefreshCw,
   Smartphone,
   Tablet,
   TrendingUp,
 } from 'lucide-react';
 import {
+  ConfirmedActionLog,
   CourseWorkspace,
   DriveConfig,
+  DriveFileEntry,
   ExportFormat,
+  LearningSessionPoint,
+  ScheduledStudyItem,
   SyncTargetApp,
 } from '../types/abi';
 import {
   exportForAppleReminders,
   exportForCanvasLms,
   exportForNotion,
-  milestonesToCalendarDrafts,
+  scheduledItemsToCalendarDrafts,
+  STAGE_DAY_OFFSETS,
   syncToGoogleCalendar,
 } from '../utils/appSyncHelpers';
 import { downloadFile, generateIcsContent } from '../utils/exportHelpers';
@@ -37,19 +44,26 @@ import {
   generateStudyPptx,
   triggerBlobDownload,
 } from '../utils/documentGenerators';
-import { triggerConnectorWebhook, uploadFileToDriveFolder } from '../engine/apiClient';
+import {
+  listDriveFolder,
+  triggerConnectorWebhook,
+  uploadFileToDriveFolder,
+} from '../engine/apiClient';
 import { ProceedPromptCard } from '../components/ProceedPromptCard';
 import { isProceedIntent, isStayIntent, useVoiceRecognition } from '../hooks/useSpeech';
 
 interface LearningPlanSyncPageProps {
   course: CourseWorkspace;
   driveConfig: DriveConfig;
-  onToggleMilestone: (milestoneId: string) => void;
+  initialExportFormat?: ExportFormat;
+  onToggleScheduledItem: (itemId: string) => void;
   onToggleMicroStep: (stepId: string) => void;
+  onUpdateDriveFiles: (files: DriveFileEntry[]) => void;
+  onAppendDriveFile: (file: DriveFileEntry) => void;
   onSpeakPrompt: (text: string) => void;
   onGoHome: () => void;
   onRecordSync: (
-    type: 'calendar' | 'canvas' | 'notion' | 'reminders' | 'drive' | 'export',
+    type: ConfirmedActionLog['type'],
     title: string,
     method: string
   ) => void;
@@ -90,30 +104,43 @@ const SYNC_APPS: Array<{
 export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
   course,
   driveConfig,
-  onToggleMilestone,
+  initialExportFormat = 'pdf',
+  onToggleScheduledItem,
   onToggleMicroStep,
+  onUpdateDriveFiles,
+  onAppendDriveFile,
   onSpeakPrompt,
   onGoHome,
   onRecordSync,
 }) => {
   const [selectedApp, setSelectedApp] = useState<SyncTargetApp>('google-calendar');
-  const [selectedMilestoneIdx, setSelectedMilestoneIdx] = useState(0);
+  const [selectedItemIdx, setSelectedItemIdx] = useState(0);
   const [syncConfirmed, setSyncConfirmed] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
 
-  const [packFormat, setPackFormat] = useState<ExportFormat>('pdf');
+  const [packFormat, setPackFormat] = useState<ExportFormat>(initialExportFormat);
   const [packConfirmed, setPackConfirmed] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [packFeedback, setPackFeedback] = useState<string | null>(null);
+
+  const [driveSyncing, setDriveSyncing] = useState(false);
+  const [driveNotice, setDriveNotice] = useState<string | null>(null);
   const [proceedHeadline, setProceedHeadline] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPackFormat(initialExportFormat);
+    setPackConfirmed(false);
+  }, [initialExportFormat]);
 
   const replyVoice = useVoiceRecognition((spoken) => {
     if (isProceedIntent(spoken)) onGoHome();
     else if (isStayIntent(spoken)) setProceedHeadline(null);
   });
 
-  const completedCount = course.milestones.filter((m) => m.completed).length;
+  const scheduledItems: ScheduledStudyItem[] = course.scheduledItems;
+  const curvePoints: LearningSessionPoint[] = course.learningCurve;
+  const completedCount = scheduledItems.filter((item) => item.completed).length;
 
   // Compute Ebbinghaus Forgetting Curve vs Spaced Retention coordinates (Day 1, 3, 7, 14)
   const chartW = 540;
@@ -137,62 +164,90 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${dayX(pt.d).toFixed(1)} ${pctY(pt.p).toFixed(1)}`)
     .join(' ');
 
-  // Spaced-review retention curve boosted by completed milestones
-  const spacedPts = course.milestones.map((m, idx) => {
-    const baseTarget = [90, 86, 89, 94][idx] || 88;
-    const uncompletedEstimate = [85, 68, 60, 56][idx] || 65;
-    const pct = m.completed ? baseTarget : uncompletedEstimate;
-    return { m, x: dayX(m.dayOffset), y: pctY(pct), pct };
+  // Spaced-review retention curve driven directly by LearningSessionPoint[] & ScheduledStudyItem[]
+  const spacedPts = scheduledItems.map((item, idx) => {
+    const day = STAGE_DAY_OFFSETS[item.stage];
+    const point = curvePoints[idx];
+    const pct = point ? point.recallScore : item.completed ? 90 : 65;
+    return { item, day, x: dayX(day), y: pctY(pct), pct };
   });
 
   const spacedPath = spacedPts
     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
     .join(' ');
 
+  const handleRefreshDriveFolder = async () => {
+    setDriveSyncing(true);
+    setDriveNotice(null);
+    try {
+      const res = await listDriveFolder(driveConfig);
+      if (res.files.length > 0) {
+        onUpdateDriveFiles(res.files);
+      }
+      setDriveNotice(
+        res.mode === 'google-drive-api'
+          ? `Connected to "${driveConfig.folderName}" (${res.files.length} files).`
+          : res.notice || `Local mirror ready for "${driveConfig.folderName}".`
+      );
+    } finally {
+      setDriveSyncing(false);
+    }
+  };
+
   const handleConfirmAppSync = async () => {
     setSyncBusy(true);
     setSyncFeedback(null);
     try {
       if (selectedApp === 'google-calendar') {
-        const title = syncToGoogleCalendar(course, selectedMilestoneIdx);
+        const title = syncToGoogleCalendar(course, selectedItemIdx);
         onRecordSync('calendar', title, 'Google Calendar');
         setSyncFeedback('Opened your pre-filled Google Calendar session.');
         setProceedHeadline('Awesome! Your study session is ready in Google Calendar.');
-        onSpeakPrompt('Awesome! Your study session is ready in Google Calendar. Would you like to proceed to the next step?');
+        onSpeakPrompt(
+          'Awesome! Your study session is ready in Google Calendar. Would you like to proceed to the next step?'
+        );
       } else if (selectedApp === 'canvas-lms') {
         const file = exportForCanvasLms(course);
         if (driveConfig.webhookUrl.trim()) {
           await triggerConnectorWebhook(driveConfig.webhookUrl, {
             target: 'canvas-lms',
             courseCode: course.code,
-            milestones: course.milestones,
+            scheduledItems,
+            learningCurve: curvePoints,
             microSteps: course.microSteps,
           });
         }
         onRecordSync('canvas', file, 'Canvas LMS (.ics)');
         setSyncFeedback(`Saved your Canvas LMS schedule (${file}).`);
         setProceedHeadline('Nice work! Your Canvas LMS schedule is ready.');
-        onSpeakPrompt('Nice work! Your Canvas schedule is ready. Would you like to proceed to the next step?');
+        onSpeakPrompt(
+          'Nice work! Your Canvas schedule is ready. Would you like to proceed to the next step?'
+        );
       } else if (selectedApp === 'notion') {
         const file = await exportForNotion(course);
         if (driveConfig.webhookUrl.trim()) {
           await triggerConnectorWebhook(driveConfig.webhookUrl, {
             target: 'notion',
             courseCode: course.code,
-            milestones: course.milestones,
+            scheduledItems,
+            learningCurve: curvePoints,
             microSteps: course.microSteps,
           });
         }
         onRecordSync('notion', file, 'Notion Markdown');
         setSyncFeedback('Copied Notion checklist & saved your .md import.');
         setProceedHeadline('Awesome! Your Notion study plan is copied and ready.');
-        onSpeakPrompt('Awesome! Your Notion study plan is ready. Would you like to proceed to the next step?');
+        onSpeakPrompt(
+          'Awesome! Your Notion study plan is ready. Would you like to proceed to the next step?'
+        );
       } else if (selectedApp === 'apple-reminders') {
         const file = await exportForAppleReminders(course);
         onRecordSync('reminders', file, 'Apple Reminders (.ics)');
         setSyncFeedback('Saved Apple Reminders file & copied your iOS checklist.');
         setProceedHeadline('All set! Your Apple Reminders are ready across devices.');
-        onSpeakPrompt('All set! Your Apple Reminders are ready. Would you like to proceed to the next step?');
+        onSpeakPrompt(
+          'All set! Your Apple Reminders are ready. Would you like to proceed to the next step?'
+        );
       }
       setSyncConfirmed(false);
     } finally {
@@ -201,7 +256,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
   };
 
   const handleDownloadAllCalendarIcs = () => {
-    const drafts = milestonesToCalendarDrafts(course);
+    const drafts = scheduledItemsToCalendarDrafts(course);
     downloadFile(
       `${course.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-day1-14.ics`,
       generateIcsContent(drafts),
@@ -216,40 +271,12 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
     setPackBusy(true);
     setPackFeedback(null);
     try {
-      const scheduleItems = course.milestones.map((m) => ({
-        id: m.id,
-        title: `${course.code}: ${m.label}`,
-        startIso: m.startIso,
-        endIso: m.endIso,
-        timeLabel: m.dateLabel,
-        stage:
-          m.dayOffset === 1
-            ? ('Day 1 · Initial' as const)
-            : m.dayOffset === 3
-              ? ('Day 3 · Reinforce' as const)
-              : m.dayOffset === 7
-                ? ('Day 7 · Consolidate' as const)
-                : ('Day 14 · Mastered' as const),
-        notes: m.nudge,
-      }));
-      const curvePts = course.milestones
-        .filter((m) => m.completed)
-        .map((m) => ({
-          id: m.id,
-          topic: course.analysis!.title,
-          dateIso: m.startIso,
-          dateLabel: `Day ${m.dayOffset}`,
-          recallScore: 90,
-          stage: 'Day 3 · Reinforce' as const,
-          chunksCompleted: Object.values(course.understoodChunks).filter(Boolean).length,
-        }));
-
       const artifact =
         packFormat === 'pdf'
-          ? await generateStudyPdf(course.analysis, scheduleItems, curvePts)
+          ? await generateStudyPdf(course.analysis, scheduledItems, curvePoints)
           : packFormat === 'pptx'
-            ? await generateStudyPptx(course.analysis, scheduleItems, curvePts)
-            : await generateStudyDocx(course.analysis, scheduleItems, curvePts);
+            ? await generateStudyPptx(course.analysis, scheduledItems, curvePoints)
+            : await generateStudyDocx(course.analysis, scheduledItems, curvePoints);
 
       const res = await uploadFileToDriveFolder({
         fileName: artifact.fileName,
@@ -259,12 +286,20 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
         config: driveConfig,
       });
 
+      if (res.file) {
+        onAppendDriveFile(res.file);
+      }
+
       triggerBlobDownload(artifact.blob, artifact.fileName);
-      onRecordSync('drive', artifact.fileName, `${packFormat.toUpperCase()} Pack`);
+      onRecordSync(
+        res.mode === 'google-drive-api' ? 'drive' : 'export',
+        artifact.fileName,
+        `${packFormat.toUpperCase()} Pack`
+      );
       const msg =
         res.mode === 'google-drive-api'
           ? `Awesome! Saved "${artifact.fileName}" directly to ${driveConfig.folderName}.`
-          : `Using local study mode so we can keep right moving — saved "${artifact.fileName}"!`;
+          : `Saved "${artifact.fileName}" locally and logged it for "${driveConfig.folderName}"!`;
       setPackFeedback(msg);
       setProceedHeadline(msg);
       onSpeakPrompt(`${msg} Would you like to proceed to the next step?`);
@@ -293,7 +328,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
         />
       )}
 
-      {/* 1. Ebbinghaus Forgetting Curve & Day 1, 3, 7, 14 Spaced Review Plan */}
+      {/* 1. Ebbinghaus Forgetting Curve & Spaced Review Schedule (ScheduledStudyItem[] + LearningSessionPoint[]) */}
       <section className="page-card" aria-label="Learning Curve Study Plan">
         <div className="page-head">
           <h1 className="page-title">
@@ -301,7 +336,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
             <span>{course.code} Learning Curve</span>
           </h1>
           <span className="concept-badge">
-            {completedCount}/4 Reviews Done
+            {completedCount}/{scheduledItems.length} Reviews Done
           </span>
         </div>
 
@@ -321,7 +356,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
                   y1={pctY(v)}
                   x2={chartW - padX}
                   y2={pctY(v)}
-                  stroke="#CCFBF1"
+                  stroke="var(--teal-border)"
                   strokeDasharray="4 4"
                 />
                 <text x={6} y={pctY(v) + 4} fontSize="10" fill="#64748B">
@@ -330,7 +365,6 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
               </g>
             ))}
 
-            {/* Unreviewed Ebbinghaus decay curve */}
             <path
               d={decayPath}
               fill="none"
@@ -339,7 +373,6 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
               strokeDasharray="6 5"
             />
 
-            {/* Spaced Review Retention Curve */}
             <path
               d={spacedPath}
               fill="none"
@@ -348,24 +381,50 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
               strokeLinecap="round"
             />
 
-            {spacedPts.map(({ m, x, y }) => (
-              <g key={m.id}>
+            {spacedPts.map(({ item, day, x, y, pct }) => (
+              <g key={item.id}>
                 <circle
                   cx={x}
                   cy={y}
                   r="6.5"
-                  fill={m.completed ? '#0F766E' : '#FFFFFF'}
+                  fill={item.completed ? '#0F766E' : 'var(--bg-surface)'}
                   stroke="#0F766E"
                   strokeWidth="2.5"
                 />
-                <text x={x} y={chartH - 3} fontSize="10.5" fontWeight="600" fill="#1E293B" textAnchor="middle">
-                  Day {m.dayOffset}
+                <text
+                  x={x}
+                  y={Math.max(14, y - 11)}
+                  fontSize="9.5"
+                  fontWeight="700"
+                  fill="#0F766E"
+                  textAnchor="middle"
+                >
+                  {pct}%
+                </text>
+                <text
+                  x={x}
+                  y={chartH - 3}
+                  fontSize="10.5"
+                  fontWeight="600"
+                  fill="var(--text-primary)"
+                  textAnchor="middle"
+                >
+                  Day {day}
                 </text>
               </g>
             ))}
           </svg>
 
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 11.5, color: '#475569', paddingBottom: 6 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              gap: 16,
+              fontSize: 11.5,
+              color: 'var(--text-secondary)',
+              paddingBottom: 6,
+            }}
+          >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span style={{ width: 12, height: 3, background: '#0F766E', borderRadius: 2 }} />
               Spaced Review (Day 1, 3, 7, 14)
@@ -377,44 +436,47 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
           </div>
         </div>
 
-        {/* Automated Day 1, 3, 7, 14 Nudges */}
+        {/* ScheduledStudyItem[] Day 1, 3, 7, 14 List */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {course.milestones.map((m, idx) => (
+          {scheduledItems.map((item, idx) => (
             <div
-              key={m.id}
-              className={`sync-item ${idx === selectedMilestoneIdx ? 'selected' : ''}`}
-              onClick={() => setSelectedMilestoneIdx(idx)}
+              key={item.id}
+              className={`sync-item ${idx === selectedItemIdx ? 'selected' : ''}`}
+              onClick={() => setSelectedItemIdx(idx)}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  setSelectedMilestoneIdx(idx);
+                  setSelectedItemIdx(idx);
                 }
               }}
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: 1 }}>
                 <button
                   type="button"
-                  className={`icon-btn ${m.completed ? 'active' : ''}`}
+                  className={`icon-btn ${item.completed ? 'active' : ''}`}
                   style={{ width: 32, height: 32 }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onToggleMilestone(m.id);
+                    onToggleScheduledItem(item.id);
                   }}
-                  aria-pressed={m.completed}
-                  aria-label={`Mark ${m.label} complete`}
+                  aria-pressed={Boolean(item.completed)}
+                  aria-label={`Mark ${item.stage} complete`}
                 >
                   <Check size={15} aria-hidden="true" />
                 </button>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#1E293B' }}>
-                    {m.label} &middot; <span style={{ color: '#0F766E' }}>{m.dateLabel}</span>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {item.stage} &middot;{' '}
+                    <span style={{ color: '#0F766E' }}>{item.timeLabel}</span>
                   </div>
-                  <div style={{ fontSize: 12.5, color: '#475569' }}>{m.nudge}</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{item.notes}</div>
                 </div>
               </div>
-              <span className="term-chip">{m.completed ? 'Reviewed' : `Day ${m.dayOffset}`}</span>
+              <span className="term-chip">
+                {item.completed ? 'Reviewed' : `Day ${STAGE_DAY_OFFSETS[item.stage]}`}
+              </span>
             </div>
           ))}
         </div>
@@ -422,7 +484,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
 
       {/* 2. Automatic 3-Step Micro-Actions */}
       <section className="page-card" aria-label="3-Step Micro-Actions">
-        <strong style={{ fontSize: 16.5, color: '#1E293B' }}>3-Step Micro-Actions</strong>
+        <strong style={{ fontSize: 16.5, color: 'var(--text-primary)' }}>3-Step Micro-Actions</strong>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {course.microSteps.map((step) => (
             <button
@@ -443,7 +505,7 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
                     fontSize: 14,
                     fontWeight: 600,
                     textDecoration: step.done ? 'line-through' : 'none',
-                    color: step.done ? '#64748B' : '#1E293B',
+                    color: step.done ? 'var(--text-muted)' : 'var(--text-primary)',
                   }}
                 >
                   {step.label}
@@ -455,11 +517,21 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
         </div>
       </section>
 
-      {/* 3. Learner-Confirmed Multi-App Sync (Google Calendar, Canvas LMS, Notion, Apple Reminders) */}
-      <section className="page-card" aria-label="Multi-App Sync">
+      {/* 3. Learner-Confirmed Multi-App Sync + Google Drive & PDF/PPTX/DOCX Export */}
+      <section className="page-card" aria-label="Multi-App Sync and Google Drive Export">
         <div className="page-head">
-          <strong style={{ fontSize: 17, color: '#1E293B' }}>Sync Reminders &amp; Plan</strong>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: '#475569', fontSize: 12 }}>
+          <strong style={{ fontSize: 17, color: 'var(--text-primary)' }}>
+            Sync Reminders &amp; Plan
+          </strong>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              color: 'var(--text-secondary)',
+              fontSize: 12,
+            }}
+          >
             <Laptop size={14} aria-hidden="true" />
             <Tablet size={14} aria-hidden="true" />
             <Smartphone size={14} aria-hidden="true" />
@@ -485,8 +557,10 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
               >
                 <span className="preset-icon">{app.icon}</span>
                 <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1E293B' }}>{app.label}</div>
-                  <div style={{ fontSize: 11.5, color: '#475569' }}>{app.hint}</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {app.label}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{app.hint}</div>
                 </div>
               </button>
             );
@@ -494,7 +568,16 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
         </div>
 
         <div className="confirm-box">
-          <label style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 9,
+              fontSize: 13.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
             <input
               type="checkbox"
               checked={syncConfirmed}
@@ -514,7 +597,11 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
               disabled={!syncConfirmed || syncBusy}
               onClick={handleConfirmAppSync}
             >
-              {syncBusy ? <Loader2 size={14} aria-hidden="true" /> : <ExternalLink size={14} aria-hidden="true" />}
+              {syncBusy ? (
+                <Loader2 size={14} aria-hidden="true" />
+              ) : (
+                <ExternalLink size={14} aria-hidden="true" />
+              )}
               <span>Confirm &amp; Sync</span>
             </button>
 
@@ -536,63 +623,183 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
           )}
         </div>
 
-        {/* Optional Study Pack Export (PDF / PPTX / DOCX) when file is uploaded */}
-        {course.analysis && (
-          <div className="confirm-box" style={{ background: '#F4F8F8' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 13.5 }}>Export Study Pack (.pdf / .pptx / .docx)</strong>
-              <div className="seg-control">
-                {(
-                  [
-                    { id: 'pdf', label: 'PDF', icon: <FileText size={12} /> },
-                    { id: 'pptx', label: 'PPTX', icon: <Presentation size={12} /> },
-                    { id: 'docx', label: 'DOCX', icon: <FileText size={12} /> },
-                  ] as Array<{ id: ExportFormat; label: string; icon: React.ReactNode }>
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={`seg-btn ${packFormat === f.id ? 'active' : ''}`}
-                    onClick={() => {
-                      setPackFormat(f.id);
-                      setPackConfirmed(false);
-                    }}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={packConfirmed}
-                onChange={(e) => setPackConfirmed(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: '#0F766E' }}
-              />
-              <span>Confirm saving .{packFormat} study pack</span>
-            </label>
+        {/* Google Drive Folder Sync & Confirmed PDF / PPTX / DOCX Export */}
+        <div className="confirm-box" style={{ background: 'var(--bg-subtle)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <strong
+              style={{
+                fontSize: 14,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                color: 'var(--text-primary)',
+              }}
+            >
+              <FolderSync size={16} color="#0F766E" aria-hidden="true" />
+              <span>Google Drive &amp; Study Pack Export</span>
+            </strong>
 
             <button
               type="button"
-              className="btn btn-soft btn-sm"
-              style={{ alignSelf: 'flex-start' }}
-              disabled={!packConfirmed || packBusy}
-              onClick={handleExportStudyPack}
+              className="btn btn-outline btn-sm"
+              disabled={driveSyncing}
+              onClick={handleRefreshDriveFolder}
             >
-              {packBusy ? <Loader2 size={14} aria-hidden="true" /> : <CloudUpload size={14} aria-hidden="true" />}
-              <span>Confirm &amp; Export .{packFormat}</span>
+              {driveSyncing ? (
+                <Loader2 size={13} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={13} aria-hidden="true" />
+              )}
+              <span>Check Drive Folder</span>
             </button>
-
-            {packFeedback && (
-              <div style={{ fontSize: 12.5, color: '#0F766E', fontWeight: 600 }} role="status">
-                {packFeedback}
-              </div>
-            )}
           </div>
-        )}
 
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            Target folder: <strong>{driveConfig.folderName}</strong>
+          </div>
+
+          {driveNotice && (
+            <div style={{ fontSize: 12.5, color: '#0F766E', fontWeight: 600 }} role="status">
+              {driveNotice}
+            </div>
+          )}
+
+          {course.analysis ? (
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                  Choose Export Format
+                </span>
+                <div className="seg-control">
+                  {(
+                    [
+                      { id: 'pdf', label: 'PDF', icon: <FileText size={12} /> },
+                      { id: 'pptx', label: 'PPTX', icon: <Presentation size={12} /> },
+                      { id: 'docx', label: 'DOCX', icon: <FileText size={12} /> },
+                    ] as Array<{ id: ExportFormat; label: string; icon: React.ReactNode }>
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className={`seg-btn ${packFormat === f.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setPackFormat(f.id);
+                        setPackConfirmed(false);
+                      }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={packConfirmed}
+                  onChange={(e) => setPackConfirmed(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: '#0F766E' }}
+                />
+                <span>
+                  I confirm exporting and saving a <strong>.{packFormat}</strong> study pack for{' '}
+                  <strong>{course.analysis.title}</strong>
+                </span>
+              </label>
+
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                style={{ alignSelf: 'flex-start' }}
+                disabled={!packConfirmed || packBusy}
+                onClick={handleExportStudyPack}
+              >
+                {packBusy ? (
+                  <Loader2 size={14} aria-hidden="true" />
+                ) : (
+                  <CloudUpload size={14} aria-hidden="true" />
+                )}
+                <span>Confirm &amp; Export .{packFormat}</span>
+              </button>
+
+              {packFeedback && (
+                <div style={{ fontSize: 12.5, color: '#0F766E', fontWeight: 600 }} role="status">
+                  {packFeedback}
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              Upload study notes in <strong>{course.code}</strong> to unlock confirmed .pdf, .pptx,
+              and .docx exports.
+            </div>
+          )}
+
+          {course.driveFiles.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Synced Study Files ({course.driveFiles.length})
+              </span>
+              {course.driveFiles.slice(0, 6).map((file) => (
+                <div
+                  key={file.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--teal-border)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {file.name}
+                  </span>
+                  <span className="term-chip">
+                    {file.mode === 'google-drive-api' ? 'Drive' : 'Local'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* ConfirmedActionLog[] History */}
         {course.syncLog.length > 0 && (
           <div className="term-row" aria-label="Confirmed sync actions">
             {course.syncLog.slice(0, 5).map((item) => (

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
-  BellRing,
+  CalendarClock,
   CheckCircle2,
   ChevronRight,
+  FileSpreadsheet,
+  FileText,
   FileUp,
   FolderOpen,
   Mic,
@@ -10,10 +12,10 @@ import {
   Pause,
   PauseCircle,
   Play,
+  Presentation,
   RotateCcw,
   Send,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -53,6 +55,9 @@ interface VoiceHomePageProps {
   statusText: string;
   statusTone: 'idle' | 'active' | 'warn';
   isBusy: boolean;
+  onWakeAbi: () => void;
+  onSwitchCourse: () => void;
+  onToggleQuietMode: () => void;
   onProceedNext: () => void;
   onPauseStay: () => void;
   onExecuteCommand: (id: CommandId) => void;
@@ -77,6 +82,9 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
   statusText,
   statusTone,
   isBusy,
+  onWakeAbi,
+  onSwitchCourse,
+  onToggleQuietMode,
   onProceedNext,
   onPauseStay,
   onExecuteCommand,
@@ -112,7 +120,11 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
 
   const isEnabled = (id: CommandId) => commands.find((c) => c.id === id)?.enabled ?? true;
   const waveActive = voice.listening || simulatingWake || (!quietMode && tts.speaking);
-  const waveLevels = useLiveAudioWaveform(voice.listening, simulatingWake || (!quietMode && tts.speaking), 15);
+  const waveLevels = useLiveAudioWaveform(
+    voice.listening,
+    simulatingWake || (!quietMode && tts.speaking),
+    15
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +138,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
     if (!quietMode && !voice.listening) {
       voice.startListening({ silent: false, continuous: true });
     }
-    onExecuteCommand('wake_abi');
+    onWakeAbi();
   };
 
   const pillLabel = quietMode
@@ -136,7 +148,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
       : voice.listening && voice.interimTranscript
         ? `Hearing: "${voice.interimTranscript}"`
         : voice.listening || simulatingWake
-          ? `Listening for 'Hey, Abi'...`
+          ? `Listening for 'Hey, ABI!'...`
           : statusText;
 
   const pillTone =
@@ -147,7 +159,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
         : '';
 
   return (
-    <section className="home-stage" aria-label="Two-Stage Voice and One-Tap Visual Controls">
+    <section className="home-stage" aria-label="Voice and One-Tap Visual Controls">
       <span className={`status-pill ${pillTone}`} role="status">
         <span>{pillLabel}</span>
       </span>
@@ -161,7 +173,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
           className={`giant-mic-btn ${voice.listening || simulatingWake ? 'listening' : ''}`}
           onClick={handleGiantMic}
           aria-pressed={voice.listening || isAwake}
-          aria-label="Wake Hey, Abi voice assistant"
+          aria-label="Wake Hey, ABI voice assistant"
         >
           {quietMode ? (
             <VolumeX size={44} strokeWidth={2} aria-hidden="true" />
@@ -197,7 +209,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
           />
           <p className="abi-spoken-text readable-surface">&ldquo;{abiResponseText}&rdquo;</p>
           {lastHeard && (
-            <div style={{ fontSize: 12.5, color: '#475569', marginTop: -8 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: -8 }}>
               Heard: <strong>&ldquo;{lastHeard}&rdquo;</strong>
             </div>
           )}
@@ -219,7 +231,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
             </button>
           </div>
 
-          <div style={{ fontSize: 12, color: '#475569' }}>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
             Say <strong>&ldquo;Yes, proceed&rdquo;</strong>, <strong>&ldquo;Next&rdquo;</strong>, or{' '}
             <strong>&ldquo;Stay here&rdquo;</strong>
           </div>
@@ -250,76 +262,20 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
         </div>
       )}
 
-      {/* Two-Stage One-Tap Visual Control Grid (Works silently in libraries / non-verbal moments) */}
+      {/* One-Tap Visual Control Grid wired to canonical CommandId */}
       <div className="two-stage-grid">
-        {/* Stage 1: Operational Wake & Mode Triggers */}
+        {/* Stage 1: Study & Navigation Commands */}
         <div className="stage-box">
-          <span className="stage-box-label">1 · Mode &amp; Course</span>
+          <span className="stage-box-label">1 · Study &amp; Navigation</span>
           <div className="stage-btn-row">
             <button
               type="button"
               className="task-pill-btn"
-              disabled={!isEnabled('wake_abi')}
-              onClick={() => onExecuteCommand('wake_abi')}
-            >
-              <Sparkles size={15} aria-hidden="true" />
-              <span>Hey, Abi</span>
-            </button>
-
-            <button
-              type="button"
-              className="task-pill-btn"
-              disabled={!isEnabled('switch_course')}
-              onClick={() => onExecuteCommand('switch_course')}
-            >
-              <FolderOpen size={15} aria-hidden="true" />
-              <span>Switch Course ({activeCourse.code})</span>
-            </button>
-
-            <button
-              type="button"
-              className={`task-pill-btn ${quietMode ? 'selected-pill' : ''}`}
-              disabled={!isEnabled('quiet_mode')}
-              onClick={() => onExecuteCommand('quiet_mode')}
-              aria-pressed={quietMode}
-            >
-              {quietMode ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
-              <span>{quietMode ? 'Quiet Mode: ON' : 'Quiet Mode'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Stage 2: Task Commands */}
-        <div className="stage-box">
-          <span className="stage-box-label">2 · Study Tasks</span>
-          <div className="stage-btn-row">
-            <button
-              type="button"
-              className="task-pill-btn"
-              onClick={() => onNavigate('/study')}
+              disabled={!isEnabled('open_study')}
+              onClick={() => onExecuteCommand('open_study')}
             >
               <FileUp size={15} aria-hidden="true" />
-              <span>Upload File</span>
-            </button>
-
-            <button
-              type="button"
-              className="task-pill-btn"
-              disabled={!isEnabled('make_quiz')}
-              onClick={() => onExecuteCommand('make_quiz')}
-            >
-              <CheckCircle2 size={15} aria-hidden="true" />
-              <span>Make Quiz</span>
-            </button>
-
-            <button
-              type="button"
-              className="task-pill-btn"
-              disabled={!isEnabled('set_reminder')}
-              onClick={() => onExecuteCommand('set_reminder')}
-            >
-              <BellRing size={15} aria-hidden="true" />
-              <span>Set Reminder</span>
+              <span>Upload &amp; Study</span>
             </button>
 
             <button
@@ -330,6 +286,80 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
             >
               <Volume2 size={15} aria-hidden="true" />
               <span>Read Aloud</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              onClick={() => onNavigate('/quiz')}
+            >
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <span>Take Quiz</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('open_schedule')}
+              onClick={() => onExecuteCommand('open_schedule')}
+            >
+              <CalendarClock size={15} aria-hidden="true" />
+              <span>Schedule &amp; Curve</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Stage 2: Export Packs & Mode Controls */}
+        <div className="stage-box">
+          <span className="stage-box-label">2 · Export &amp; Workspace</span>
+          <div className="stage-btn-row">
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('export_pdf')}
+              onClick={() => onExecuteCommand('export_pdf')}
+            >
+              <FileText size={15} aria-hidden="true" />
+              <span>Export PDF</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('export_pptx')}
+              onClick={() => onExecuteCommand('export_pptx')}
+            >
+              <Presentation size={15} aria-hidden="true" />
+              <span>Export PPTX</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('export_docx')}
+              onClick={() => onExecuteCommand('export_docx')}
+            >
+              <FileSpreadsheet size={15} aria-hidden="true" />
+              <span>Export DOCX</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              onClick={onSwitchCourse}
+            >
+              <FolderOpen size={15} aria-hidden="true" />
+              <span>{activeCourse.code}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`task-pill-btn ${quietMode ? 'selected-pill' : ''}`}
+              onClick={onToggleQuietMode}
+              aria-pressed={quietMode}
+            >
+              {quietMode ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+              <span>{quietMode ? 'Quiet: ON' : 'Quiet Mode'}</span>
             </button>
           </div>
         </div>
@@ -343,7 +373,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
             className="typed-fallback-input"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
-            placeholder="Say or type: 'Switch course', 'Quiet mode', 'Make quiz'..."
+            placeholder="Say or type: 'Open study', 'Read aloud', 'Export PDF'..."
             aria-label="Type a voice command"
           />
           <button
@@ -388,7 +418,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
           <div className="page-head">
             <strong style={{ fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <SlidersHorizontal size={16} color="#0F766E" aria-hidden="true" />
-              <span>Customize Commands</span>
+              <span>Customize Voice Commands</span>
             </strong>
             <button type="button" className="btn btn-outline btn-sm" onClick={onResetCommands}>
               <RotateCcw size={13} aria-hidden="true" />
@@ -404,12 +434,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
                 style={{ padding: 12, opacity: cmd.enabled ? 1 : 0.58 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>{cmd.label}</strong>
-                    <span className="term-chip" style={{ fontSize: 10.5 }}>
-                      {cmd.stage === 'operational' ? 'Mode' : 'Task'}
-                    </span>
-                  </div>
+                  <strong style={{ fontSize: 13.5 }}>{cmd.label}</strong>
                   <button
                     type="button"
                     role="switch"

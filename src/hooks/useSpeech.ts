@@ -203,14 +203,17 @@ export function matchCommandFromUtterance(
     }
   }
 
-  // 2. Fallback keyword intent matching for two-stage operational & task commands
+  // 2. Fallback keyword intent matching for canonical CommandId commands
   const intentRules: Array<{ id: CommandId; regex: RegExp }> = [
-    { id: 'switch_course', regex: /\b(switch\s*course|next\s*course|change\s*course|other\s*course)\b/i },
-    { id: 'quiet_mode', regex: /\b(quiet\s*mode|silent\s*mode|mute|unmute|quiet)\b/i },
-    { id: 'make_quiz', regex: /\b(make\s*quiz|quiz|recall|test\s*me|practice)\b/i },
-    { id: 'set_reminder', regex: /\b(set\s*reminder|reminder|schedule|calendar|canvas|notion|apple\s*reminder|learning\s*curve|plan|day\s*1|day\s*3|day\s*7|day\s*14)\b/i },
+    { id: 'export_pdf', regex: /\b(export|save|make|create|download)\s+.*pdf\b/i },
+    { id: 'export_pptx', regex: /\b(export|save|make|create|download)\s+.*(pptx|ppt|slides|powerpoint)\b/i },
+    { id: 'export_docx', regex: /\b(export|save|make|create|download)\s+.*(docx|doc|word)\b/i },
+    {
+      id: 'open_schedule',
+      regex: /\b(open\s*schedule|schedule|reminder|calendar|canvas|notion|apple\s*reminder|learning\s*curve|drive|sync|plan|day\s*1|day\s*3|day\s*7|day\s*14)\b/i,
+    },
+    { id: 'open_study', regex: /\b(open\s*study|upload|study\s*cards|chunk|notes|read\s*and\s*chunk)\b/i },
     { id: 'read_aloud', regex: /\b(read\s*aloud|read|speak|listen|summary|basahin)\b/i },
-    { id: 'wake_abi', regex: /^(hey|hi|hello|ok|okay)\s+a+b+[iy]+$/i },
   ];
 
   for (const rule of intentRules) {

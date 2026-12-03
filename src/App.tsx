@@ -3,8 +3,11 @@ import {
   AccessibilitySettings,
   AttachedFile,
   CommandId,
+  ConfirmedActionLog,
   CourseWorkspace,
   DriveConfig,
+  DriveFileEntry,
+  ExportFormat,
   VoiceCommandConfig,
 } from './types/abi';
 import { DEFAULT_COMMANDS, DEFAULT_DRIVE_FOLDER_NAME } from './data/commands';
@@ -19,7 +22,8 @@ import {
   useVoiceRecognition,
 } from './hooks/useSpeech';
 import {
-  buildEbbinghausMilestones,
+  buildLearningCurvePoints,
+  buildScheduledStudyItems,
   buildThreeStepMicroActions,
   createEmptyCourseWorkspace,
 } from './utils/appSyncHelpers';
@@ -29,9 +33,9 @@ import { CourseStudyPage } from './pages/CourseStudyPage';
 import { CourseQuizPage } from './pages/CourseQuizPage';
 import { LearningPlanSyncPage } from './pages/LearningPlanSyncPage';
 
-const A11Y_STORAGE_KEY = 'hey_abi_a11y_v4';
-const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v4';
-const WORKSPACES_STORAGE_KEY = 'hey_abi_workspaces_v1';
+const A11Y_STORAGE_KEY = 'hey_abi_a11y_v5';
+const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v5';
+const WORKSPACES_STORAGE_KEY = 'hey_abi_workspaces_v2';
 const VALID_ROUTES: AppRoute[] = ['/', '/study', '/quiz', '/plan'];
 
 const ROUTE_ALIASES: Record<string, AppRoute> = {
@@ -74,6 +78,7 @@ const DEFAULT_A11Y: AccessibilitySettings = {
   lineHeight: 'relaxed',
   letterSpacing: 'normal',
   calmReadingMode: false,
+  theme: 'sunlit',
   quietMode: false,
   soundEffects: true,
 };
@@ -92,6 +97,13 @@ function loadSavedA11y(): AccessibilitySettings {
       fontSize: ['small', 'medium', 'large'].includes(parsed.fontSize)
         ? parsed.fontSize
         : DEFAULT_A11Y.fontSize,
+      lineHeight: ['standard', 'relaxed', 'airy'].includes(parsed.lineHeight)
+        ? parsed.lineHeight
+        : DEFAULT_A11Y.lineHeight,
+      letterSpacing: ['normal', 'comfortable', 'wide'].includes(parsed.letterSpacing)
+        ? parsed.letterSpacing
+        : DEFAULT_A11Y.letterSpacing,
+      theme: parsed.theme === 'dark' ? 'dark' : 'sunlit',
     };
   } catch {
     return DEFAULT_A11Y;
@@ -103,9 +115,7 @@ function loadSavedCommands(): VoiceCommandConfig[] {
     const raw = localStorage.getItem(COMMANDS_STORAGE_KEY);
     if (!raw) return DEFAULT_COMMANDS;
     const parsed = JSON.parse(raw) as VoiceCommandConfig[];
-    if (!Array.isArray(parsed) || parsed.length !== DEFAULT_COMMANDS.length) {
-      return DEFAULT_COMMANDS;
-    }
+    if (!Array.isArray(parsed)) return DEFAULT_COMMANDS;
     return DEFAULT_COMMANDS.map((def) => {
       const saved = parsed.find((p) => p.id === def.id);
       if (!saved) return def;
@@ -129,16 +139,31 @@ function loadInitialCourses(): CourseWorkspace[] {
     if (raw) {
       const saved = JSON.parse(raw) as CourseWorkspace[];
       if (Array.isArray(saved) && saved.length > 0) {
-        return saved.map((c) => ({
-          ...createEmptyCourseWorkspace(c.id, c.name, c.code),
-          ...c,
-        }));
+        return saved.map((c) => {
+          const base = createEmptyCourseWorkspace(c.id, c.name, c.code);
+          const scheduledItems =
+            Array.isArray(c.scheduledItems) && c.scheduledItems.length > 0
+              ? c.scheduledItems
+              : base.scheduledItems;
+          const learningCurve =
+            Array.isArray(c.learningCurve) && c.learningCurve.length > 0
+              ? c.learningCurve
+              : buildLearningCurvePoints(c.analysis?.title || c.name, scheduledItems);
+          return {
+            ...base,
+            ...c,
+            scheduledItems,
+            learningCurve,
+            driveFiles: Array.isArray(c.driveFiles) ? c.driveFiles : [],
+            syncLog: Array.isArray(c.syncLog) ? c.syncLog : [],
+          };
+        });
       }
     }
   } catch {
     // ignore
   }
-  // Clean empty isolated workspaces — zero preloaded demo text
+  // Clean empty isolated workspaces — zero preloaded sample study text
   return [
     createEmptyCourseWorkspace('course-1', 'Workspace 1', 'COURSE 1'),
     createEmptyCourseWorkspace('course-2', 'Workspace 2', 'COURSE 2'),
@@ -153,6 +178,7 @@ export default function App() {
     isCommandsRoute(window.location.pathname, window.location.hash)
   );
   const [openAiSyncTick, setOpenAiSyncTick] = useState(0);
+  const [pendingExportFormat, setPendingExportFormat] = useState<ExportFormat>('pdf');
   const [a11y, setA11y] = useState<AccessibilitySettings>(loadSavedA11y);
   const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadSavedCommands);
 
@@ -180,7 +206,7 @@ export default function App() {
   const [ephemeralApiKey, setEphemeralApiKey] = useState('');
   const [isBusy, setIsBusy] = useState(false);
 
-  // Two-stage voice assistant state
+  // Voice assistant state
   const [lastHeard, setLastHeard] = useState('');
   const [isAwake, setIsAwake] = useState(false);
   const [simulatingWake, setSimulatingWake] = useState(false);
@@ -188,7 +214,7 @@ export default function App() {
     "Hi! I'm ABI. How can I help you study today?"
   );
   const [studyProceedNotice, setStudyProceedNotice] = useState<string | null>(null);
-  const [statusText, setStatusText] = useState(`Listening for 'Hey, Abi'...`);
+  const [statusText, setStatusText] = useState(`Listening for 'Hey, ABI!'...`);
   const [statusTone, setStatusTone] = useState<'idle' | 'active' | 'warn'>('idle');
 
   const tts = useSpeechSynthesis();
@@ -246,7 +272,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      // Persist isolated workspaces cleanly (strip large binary blobs so mobile localStorage never overflows)
       const light = courses.map((c) => ({
         ...c,
         attachedFile: c.attachedFile
@@ -259,7 +284,7 @@ export default function App() {
     }
   }, [courses]);
 
-  // Apply Display Comfort variables
+  // Apply Display Comfort & Theme variables ('sunlit' #F4F8F8 + #0F766E vs 'dark')
   useEffect(() => {
     const root = document.documentElement;
     const fontMap = {
@@ -276,6 +301,7 @@ export default function App() {
     };
     const wordMap = { sans: '0.02em', wide: '0.15em', mono: '0.02em' };
 
+    root.setAttribute('data-theme', a11y.theme);
     root.style.setProperty('--abi-font-family', fontMap[a11y.fontPreset]);
     root.style.setProperty('--abi-font-size', sizeMap[a11y.fontSize]);
     root.style.setProperty('--abi-line-height', lineMap[a11y.lineHeight]);
@@ -315,7 +341,7 @@ export default function App() {
 
       setIsBusy(true);
       try {
-        const { result, notice } = await analyzeStudyMaterial({
+        const { result } = await analyzeStudyMaterial({
           text: targetText,
           file: targetFile,
           focusAction: 'full',
@@ -323,17 +349,20 @@ export default function App() {
           ephemeralApiKey,
         });
 
+        const nextSchedule = buildScheduledStudyItems(result.title);
+        const nextCurve = buildLearningCurvePoints(result.title, nextSchedule, 0, 0);
+
         updateActiveCourse((prev) => ({
           ...prev,
           analysis: result,
           understoodChunks: {},
           quizSelections: {},
           microSteps: buildThreeStepMicroActions(prev.name, result),
-          milestones: buildEbbinghausMilestones(result.title),
+          scheduledItems: nextSchedule,
+          learningCurve: nextCurve,
         }));
 
-        const readyHeadline = 'Your study cards are ready.';
-        setStudyProceedNotice(readyHeadline);
+        setStudyProceedNotice('Your study cards are ready.');
         setStatus(`${activeCourse.code} ready · ${result.chunks.length} study cards`, 'active');
         speakIfAudible([
           {
@@ -359,71 +388,80 @@ export default function App() {
     return next;
   }, [courses, activeCourse, tts, setStatus]);
 
+  const wakeAbi = useCallback(
+    (fromVoice = false) => {
+      const greeting = "Hi! I'm ABI. How can I help you study today?";
+      if (!a11y.quietMode) playGentleChime();
+      setIsAwake(true);
+      setAbiResponseText(greeting);
+      if (!fromVoice) {
+        setLastHeard('Hey, ABI!');
+        setSimulatingWake(true);
+        setTimeout(() => setSimulatingWake(false), 2600);
+      }
+      setStatus(
+        a11y.quietMode ? 'Quiet Mode · One-tap controls ready' : `Listening for 'Hey, ABI!'...`,
+        'active'
+      );
+      speakIfAudible([
+        { id: 'wake-greeting', text: `${greeting} Would you like to proceed to the next step?` },
+      ]);
+    },
+    [a11y.quietMode, setStatus, speakIfAudible]
+  );
+
+  const toggleQuietMode = useCallback(() => {
+    const nextQuiet = !a11y.quietMode;
+    if (nextQuiet) tts.stop();
+    setA11y((prev) => ({ ...prev, quietMode: nextQuiet }));
+    setIsAwake(true);
+    setAbiResponseText(
+      nextQuiet
+        ? 'Quiet mode is ON. Audio is muted — use one-tap visual buttons.'
+        : 'Quiet mode is OFF. Voice playback is ready.'
+    );
+    setStatus(nextQuiet ? 'Quiet Mode ON' : 'Quiet Mode OFF', 'active');
+  }, [a11y.quietMode, tts, setStatus]);
+
   const executeCommand = useCallback(
-    async (id: CommandId, fromVoice = false) => {
+    async (id: CommandId, _fromVoice = false) => {
       const cmd = commands.find((c) => c.id === id);
       if (!cmd || !cmd.enabled) {
         setStatus(`"${cmd?.label || id}" is resting in Customize Commands — turn it on anytime!`, 'active');
         return;
       }
 
-      if (id === 'wake_abi') {
-        const greeting = "Hi! I'm ABI. How can I help you study today?";
+      if (id === 'open_study') {
         if (!a11y.quietMode) playGentleChime();
-        setIsAwake(true);
-        setAbiResponseText(greeting);
-        if (!fromVoice) {
-          setLastHeard('Hey, Abi');
-          setSimulatingWake(true);
-          setTimeout(() => setSimulatingWake(false), 2600);
-        }
-        setStatus(a11y.quietMode ? 'Quiet Mode · One-tap controls ready' : `Listening for 'Hey, Abi'...`, 'active');
-        speakIfAudible([
-          { id: 'wake-greeting', text: `${greeting} Would you like to proceed to the next step?` },
-        ]);
-        return;
-      }
-
-      if (id === 'switch_course') {
-        if (!a11y.quietMode) playGentleChime();
-        const next = switchToNextCourse();
-        setIsAwake(true);
-        setAbiResponseText(`Switched to ${next.code} (${next.name}).`);
-        speakIfAudible([{ id: 'switch-course', text: `Switched to ${next.code}.` }]);
-        return;
-      }
-
-      if (id === 'quiet_mode') {
-        const nextQuiet = !a11y.quietMode;
-        if (nextQuiet) tts.stop();
-        setA11y((prev) => ({ ...prev, quietMode: nextQuiet }));
-        setIsAwake(true);
-        setAbiResponseText(
-          nextQuiet
-            ? 'Quiet mode is ON. Audio is muted — use one-tap visual buttons.'
-            : 'Quiet mode is OFF. Voice playback is ready.'
-        );
-        setStatus(nextQuiet ? 'Quiet Mode ON' : 'Quiet Mode OFF', 'active');
-        return;
-      }
-
-      if (id === 'make_quiz') {
-        if (!a11y.quietMode) playGentleChime();
-        navigate('/quiz');
+        navigate('/study');
         const msg = activeCourse.analysis
-          ? `Opened illustrated quiz for ${activeCourse.code}.`
-          : `Upload a file in ${activeCourse.code} to build an illustrated quiz.`;
+          ? `Opened your study cards for ${activeCourse.code}.`
+          : `Ready for your upload in ${activeCourse.code}.`;
         setStatus(msg, 'active');
-        speakIfAudible([{ id: 'make-quiz', text: msg }]);
+        speakIfAudible([{ id: 'open-study', text: msg }]);
         return;
       }
 
-      if (id === 'set_reminder') {
+      if (id === 'open_schedule') {
         if (!a11y.quietMode) playGentleChime();
         navigate('/plan');
-        const msg = `Opened Day 1, 3, 7, and 14 study plan and reminders for ${activeCourse.code}.`;
+        const msg = `Opened your Day 1, 3, 7, and 14 learning schedule and Drive sync for ${activeCourse.code}.`;
         setStatus(msg, 'active');
-        speakIfAudible([{ id: 'set-rem', text: msg }]);
+        speakIfAudible([{ id: 'open-sched', text: msg }]);
+        return;
+      }
+
+      if (id === 'export_pdf' || id === 'export_pptx' || id === 'export_docx') {
+        const format: ExportFormat =
+          id === 'export_pdf' ? 'pdf' : id === 'export_pptx' ? 'pptx' : 'docx';
+        if (!a11y.quietMode) playGentleChime();
+        setPendingExportFormat(format);
+        navigate('/plan');
+        const msg = activeCourse.analysis
+          ? `Selected ${format.toUpperCase()} export for ${activeCourse.code}. Please confirm below to save or sync.`
+          : `Upload study notes in ${activeCourse.code} first, then confirm your ${format.toUpperCase()} export.`;
+        setStatus(msg, 'active');
+        speakIfAudible([{ id: `exp-${format}`, text: msg }]);
         return;
       }
 
@@ -447,7 +485,7 @@ export default function App() {
         setStatus(`Reading ${activeCourse.code} cards aloud.`, 'active');
       }
     },
-    [commands, a11y.quietMode, activeCourse, navigate, switchToNextCourse, speakIfAudible, tts, setStatus]
+    [commands, a11y.quietMode, activeCourse, navigate, speakIfAudible, setStatus]
   );
 
   const handleProceedFromHome = useCallback(() => {
@@ -458,8 +496,10 @@ export default function App() {
   const handleUtterance = useCallback(
     (utterance: string, fromVoice = false) => {
       setLastHeard(utterance);
+      const lower = utterance.toLowerCase();
+
       if (isWakeWordOnly(utterance)) {
-        void executeCommand('wake_abi', fromVoice);
+        wakeAbi(fromVoice);
         return;
       }
       if (isAwake && isProceedIntent(utterance)) {
@@ -471,6 +511,28 @@ export default function App() {
         setStatus('Take your time — tap Hey, ABI! whenever you are ready.', 'active');
         return;
       }
+      if (/\b(switch\s+course|next\s+course|change\s+course)\b/i.test(lower)) {
+        const next = switchToNextCourse();
+        setIsAwake(true);
+        setAbiResponseText(`Switched to ${next.code} (${next.name}).`);
+        speakIfAudible([{ id: 'switch-course', text: `Switched to ${next.code}.` }]);
+        return;
+      }
+      if (/\b(quiet\s+mode|silent\s+mode|mute\s+voice)\b/i.test(lower)) {
+        toggleQuietMode();
+        return;
+      }
+      if (/\b(make\s+quiz|quiz\s+me|take\s+a?\s*quiz|active\s+recall)\b/i.test(lower)) {
+        if (!a11y.quietMode) playGentleChime();
+        navigate('/quiz');
+        const msg = activeCourse.analysis
+          ? `Opened quiz for ${activeCourse.code}.`
+          : `Upload notes in ${activeCourse.code} to start your quiz.`;
+        setStatus(msg, 'active');
+        speakIfAudible([{ id: 'nav-quiz', text: msg }]);
+        return;
+      }
+
       const { command, disabledMatch } = matchCommandFromUtterance(utterance, commands);
       if (disabledMatch) {
         setStatus(`"${disabledMatch.label}" is resting in Customize Commands — turn it on anytime!`, 'active');
@@ -482,13 +544,25 @@ export default function App() {
         setStatus('Got it! Tap Proceed or pick any study step below to keep moving.', 'active');
       }
     },
-    [commands, executeCommand, handleProceedFromHome, isAwake, setStatus]
+    [
+      commands,
+      executeCommand,
+      handleProceedFromHome,
+      isAwake,
+      setStatus,
+      wakeAbi,
+      switchToNextCourse,
+      toggleQuietMode,
+      speakIfAudible,
+      a11y.quietMode,
+      navigate,
+      activeCourse,
+    ]
   );
 
   const voice = useVoiceRecognition((text) => handleUtterance(text, true));
 
   const handleFileUploaded = async (file: AttachedFile) => {
-    tts.stop();
     const nextText = file.extractedText?.trim() || '';
     updateActiveCourse((prev) => ({
       ...prev,
@@ -511,6 +585,68 @@ export default function App() {
     setStatus(`Cleared ${activeCourse.code} workspace.`, 'idle');
   };
 
+  const handleToggleScheduledItem = (itemId: string) => {
+    updateActiveCourse((prev) => {
+      const scheduledItems = prev.scheduledItems.map((item) =>
+        item.id === itemId ? { ...item, completed: !item.completed } : item
+      );
+      const chunksDone = Object.values(prev.understoodChunks).filter(Boolean).length;
+      const quizTotal = prev.analysis?.quiz.length || 0;
+      const quizCorrect = prev.analysis
+        ? prev.analysis.quiz.filter((q) => prev.quizSelections[q.id] === q.correctIndex).length
+        : 0;
+      const recallBoost = quizTotal > 0 ? Math.round((quizCorrect / quizTotal) * 100) : 0;
+      return {
+        ...prev,
+        scheduledItems,
+        learningCurve: buildLearningCurvePoints(
+          prev.analysis?.title || prev.name,
+          scheduledItems,
+          recallBoost,
+          chunksDone
+        ),
+      };
+    });
+  };
+
+  const handleSelectQuizOption = (qId: string, idx: number) => {
+    updateActiveCourse((prev) => {
+      const nextSelections = { ...prev.quizSelections, [qId]: idx };
+      const quiz = prev.analysis?.quiz || [];
+      const correctCount = quiz.filter((q) => nextSelections[q.id] === q.correctIndex).length;
+      const recallPct = quiz.length > 0 ? Math.round((correctCount / quiz.length) * 100) : 0;
+      const chunksDone = Object.values(prev.understoodChunks).filter(Boolean).length;
+
+      // Auto-mark Day 1 · Initial complete once at least 1 strong recall answer is achieved
+      const scheduledItems = prev.scheduledItems.map((item, i) =>
+        i === 0 && correctCount > 0 ? { ...item, completed: true } : item
+      );
+
+      return {
+        ...prev,
+        quizSelections: nextSelections,
+        scheduledItems,
+        learningCurve: buildLearningCurvePoints(
+          prev.analysis?.title || prev.name,
+          scheduledItems,
+          recallPct,
+          chunksDone
+        ),
+      };
+    });
+  };
+
+  const handleUpdateDriveFiles = (files: DriveFileEntry[]) => {
+    updateActiveCourse((prev) => ({ ...prev, driveFiles: files }));
+  };
+
+  const handleAppendDriveFile = (entry: DriveFileEntry) => {
+    updateActiveCourse((prev) => ({
+      ...prev,
+      driveFiles: [entry, ...prev.driveFiles.filter((f) => f.id !== entry.id)],
+    }));
+  };
+
   const isLiveAi = !forceOffline && (health.geminiConfigured || Boolean(ephemeralApiKey.trim()));
   const isLiveSync =
     health.driveConfigured ||
@@ -518,7 +654,11 @@ export default function App() {
   const engineLabel = isLiveAi ? 'Live AI' : 'Local Fallback';
 
   return (
-    <div className="app-shell" data-quiet-mode={a11y.quietMode ? 'true' : 'false'}>
+    <div
+      className="app-shell"
+      data-theme={a11y.theme}
+      data-quiet-mode={a11y.quietMode ? 'true' : 'false'}
+    >
       <AppShellChrome
         currentRoute={route}
         onNavigate={navigate}
@@ -580,6 +720,13 @@ export default function App() {
             statusText={statusText}
             statusTone={statusTone}
             isBusy={isBusy}
+            onWakeAbi={() => wakeAbi(false)}
+            onSwitchCourse={() => {
+              const next = switchToNextCourse();
+              setIsAwake(true);
+              setAbiResponseText(`Switched to ${next.code} (${next.name}).`);
+            }}
+            onToggleQuietMode={toggleQuietMode}
             onProceedNext={handleProceedFromHome}
             onPauseStay={() => {
               setIsAwake(false);
@@ -608,13 +755,23 @@ export default function App() {
             onAnalyzeText={() => void runCourseAnalysis()}
             isBusy={isBusy}
             onToggleChunkDone={(chunkId) =>
-              updateActiveCourse((prev) => ({
-                ...prev,
-                understoodChunks: {
+              updateActiveCourse((prev) => {
+                const understoodChunks = {
                   ...prev.understoodChunks,
                   [chunkId]: !prev.understoodChunks[chunkId],
-                },
-              }))
+                };
+                const chunksDone = Object.values(understoodChunks).filter(Boolean).length;
+                return {
+                  ...prev,
+                  understoodChunks,
+                  learningCurve: buildLearningCurvePoints(
+                    prev.analysis?.title || prev.name,
+                    prev.scheduledItems,
+                    0,
+                    chunksDone
+                  ),
+                };
+              })
             }
             onToggleMicroStep={(stepId) =>
               updateActiveCourse((prev) => ({
@@ -644,12 +801,7 @@ export default function App() {
             onToggleSoundEffects={() =>
               setA11y((prev) => ({ ...prev, soundEffects: !prev.soundEffects }))
             }
-            onSelectOption={(qId, idx) =>
-              updateActiveCourse((prev) => ({
-                ...prev,
-                quizSelections: { ...prev.quizSelections, [qId]: idx },
-              }))
-            }
+            onSelectOption={handleSelectQuizOption}
             onClearOption={(qId) =>
               updateActiveCourse((prev) => {
                 const next = { ...prev.quizSelections };
@@ -670,14 +822,8 @@ export default function App() {
           <LearningPlanSyncPage
             course={activeCourse}
             driveConfig={driveConfig}
-            onToggleMilestone={(milestoneId) =>
-              updateActiveCourse((prev) => ({
-                ...prev,
-                milestones: prev.milestones.map((m) =>
-                  m.id === milestoneId ? { ...m, completed: !m.completed } : m
-                ),
-              }))
-            }
+            initialExportFormat={pendingExportFormat}
+            onToggleScheduledItem={handleToggleScheduledItem}
             onToggleMicroStep={(stepId) =>
               updateActiveCourse((prev) => ({
                 ...prev,
@@ -686,19 +832,25 @@ export default function App() {
                 ),
               }))
             }
+            onUpdateDriveFiles={handleUpdateDriveFiles}
+            onAppendDriveFile={handleAppendDriveFile}
             onSpeakPrompt={(text) => speakIfAudible([{ id: `plan-${Date.now()}`, text }])}
             onGoHome={() => navigate('/')}
-            onRecordSync={(type, title, method) => {
+            onRecordSync={(type: ConfirmedActionLog['type'], title: string, method: string) => {
               const timestamp = new Date().toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
               });
+              const entry: ConfirmedActionLog = {
+                id: `${Date.now()}`,
+                type,
+                title,
+                method,
+                timestamp,
+              };
               updateActiveCourse((prev) => ({
                 ...prev,
-                syncLog: [
-                  { id: `${Date.now()}`, type, title, method, timestamp },
-                  ...prev.syncLog,
-                ],
+                syncLog: [entry, ...prev.syncLog],
               }));
             }}
           />

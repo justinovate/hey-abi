@@ -1,8 +1,10 @@
 import {
   AbiAnalysisResult,
   CourseWorkspace,
+  LearningSessionPoint,
   MicroActionStep,
-  SpacedReviewMilestone,
+  ScheduledStudyItem,
+  SpacedReviewStage,
 } from '../types/abi';
 import {
   buildGoogleCalendarUrl,
@@ -23,28 +25,42 @@ function formatShortDate(d: Date): string {
   return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/** Generate Ebbinghaus Forgetting Curve Spaced-Review Milestones (Day 1, 3, 7, 14) */
-export function buildEbbinghausMilestones(topicLabel: string, baseDate = new Date()): SpacedReviewMilestone[] {
-  const plan: Array<{ dayOffset: 1 | 3 | 7 | 14; label: string; nudge: string }> = [
+export const STAGE_DAY_OFFSETS: Record<SpacedReviewStage, 1 | 3 | 7 | 14> = {
+  'Day 1 · Initial': 1,
+  'Day 3 · Reinforce': 3,
+  'Day 7 · Consolidate': 7,
+  'Day 14 · Mastered': 14,
+};
+
+/** Generate Ebbinghaus Forgetting Curve ScheduledStudyItem[] (Day 1, 3, 7, 14) */
+export function buildScheduledStudyItems(
+  topicLabel: string,
+  baseDate = new Date()
+): ScheduledStudyItem[] {
+  const plan: Array<{
+    stage: SpacedReviewStage;
+    dayOffset: 1 | 3 | 7 | 14;
+    notes: string;
+  }> = [
     {
+      stage: 'Day 1 · Initial',
       dayOffset: 1,
-      label: 'Day 1 · First Recall',
-      nudge: `Quick 10-min recall of "${topicLabel}" while fresh.`,
+      notes: `Quick 10-min initial recall of "${topicLabel}" while fresh.`,
     },
     {
+      stage: 'Day 3 · Reinforce',
       dayOffset: 3,
-      label: 'Day 3 · Reinforce',
-      nudge: `Revisit visual cards & 3-question check for "${topicLabel}".`,
+      notes: `Revisit study cards & 3-question check for "${topicLabel}".`,
     },
     {
+      stage: 'Day 7 · Consolidate',
       dayOffset: 7,
-      label: 'Day 7 · Consolidate',
-      nudge: `Connect "${topicLabel}" concepts from memory without peeking.`,
+      notes: `Connect "${topicLabel}" concepts from memory without peeking.`,
     },
     {
+      stage: 'Day 14 · Mastered',
       dayOffset: 14,
-      label: 'Day 14 · Long-Term Lock',
-      nudge: `Final spaced recall to anchor "${topicLabel}" in long-term memory.`,
+      notes: `Final spaced recall to lock "${topicLabel}" into long-term memory.`,
     },
   ];
 
@@ -55,14 +71,45 @@ export function buildEbbinghausMilestones(topicLabel: string, baseDate = new Dat
     const end = new Date(start.getTime() + 20 * 60 * 1000);
 
     return {
-      id: `ebb-d${item.dayOffset}-${Date.now()}`,
-      dayOffset: item.dayOffset,
-      label: item.label,
-      nudge: item.nudge,
+      id: `sched-d${item.dayOffset}-${Date.now()}`,
+      title: `${item.stage} — ${topicLabel}`,
       startIso: toLocalIso(start),
       endIso: toLocalIso(end),
-      dateLabel: item.dayOffset === 1 ? `Today · ${formatShortDate(start)}` : formatShortDate(start),
+      timeLabel:
+        item.dayOffset === 1 ? `Today · ${formatShortDate(start)}` : formatShortDate(start),
+      stage: item.stage,
+      notes: item.notes,
       completed: false,
+    };
+  });
+}
+
+/** Build baseline LearningSessionPoint[] aligned with scheduled spaced-review stages */
+export function buildLearningCurvePoints(
+  topicLabel: string,
+  scheduledItems: ScheduledStudyItem[],
+  recallBoost = 0,
+  chunksCompleted = 0
+): LearningSessionPoint[] {
+  const baseCompletedScores = [90, 88, 91, 95];
+  const basePlannedScores = [84, 68, 60, 56];
+
+  return scheduledItems.map((item, idx) => {
+    const base = item.completed
+      ? baseCompletedScores[idx] ?? 90
+      : basePlannedScores[idx] ?? 65;
+    const recallScore = Math.max(
+      40,
+      Math.min(100, item.completed ? Math.max(base, recallBoost || base) : base)
+    );
+    return {
+      id: `curve-${item.id}`,
+      topic: topicLabel,
+      dateIso: item.startIso,
+      dateLabel: `Day ${STAGE_DAY_OFFSETS[item.stage]}`,
+      recallScore,
+      stage: item.stage,
+      chunksCompleted,
     };
   });
 }
@@ -78,7 +125,7 @@ export function buildThreeStepMicroActions(
     {
       id: `step-1-${Date.now()}`,
       stepNumber: 1,
-      label: `Scan or listen to the bimodal summary for "${focusTitle}"`,
+      label: `Scan or listen to the study cards for "${focusTitle}"`,
       minutes: 5,
       done: false,
     },
@@ -87,14 +134,14 @@ export function buildThreeStepMicroActions(
       stepNumber: 2,
       label: firstDeadline
         ? `Draft 3 rough bullet points for "${firstDeadline}"`
-        : `Review visual concept cards & complete the active-recall check`,
+        : `Review study cards & complete the active-recall quiz`,
       minutes: 15,
       done: false,
     },
     {
       id: `step-3-${Date.now()}`,
       stepNumber: 3,
-      label: `Check off Day 1 recall & confirm your Day 3 reminder`,
+      label: `Check off Day 1 · Initial & confirm your Day 3 · Reinforce reminder`,
       minutes: 5,
       done: false,
     },
@@ -102,6 +149,7 @@ export function buildThreeStepMicroActions(
 }
 
 export function createEmptyCourseWorkspace(id: string, name: string, code: string): CourseWorkspace {
+  const scheduledItems = buildScheduledStudyItems(name);
   return {
     id,
     name,
@@ -112,38 +160,39 @@ export function createEmptyCourseWorkspace(id: string, name: string, code: strin
     understoodChunks: {},
     quizSelections: {},
     microSteps: buildThreeStepMicroActions(name, null),
-    milestones: buildEbbinghausMilestones(name),
+    scheduledItems,
+    learningCurve: buildLearningCurvePoints(name, scheduledItems),
+    driveFiles: [],
     syncLog: [],
   };
 }
 
-export function milestonesToCalendarDrafts(
+export function scheduledItemsToCalendarDrafts(
   course: CourseWorkspace
 ): CalendarEventDraft[] {
-  const topic = course.analysis?.title || course.name;
-  return course.milestones.map((m) => ({
-    title: `[${course.code}] ${m.label} — ${topic}`,
-    startIso: m.startIso,
-    endIso: m.endIso,
-    description: `${m.nudge}\n\n3-Step Micro-Actions:\n${course.microSteps
+  return course.scheduledItems.map((item) => ({
+    title: `[${course.code}] ${item.title}`,
+    startIso: item.startIso,
+    endIso: item.endIso,
+    description: `${item.notes}\n\n3-Step Micro-Actions:\n${course.microSteps
       .map((s) => `${s.stepNumber}. ${s.label} (${s.minutes} min)`)
       .join('\n')}`,
   }));
 }
 
 /** 1. Google Calendar Sync */
-export function syncToGoogleCalendar(course: CourseWorkspace, milestoneIdx: number): string {
-  const drafts = milestonesToCalendarDrafts(course);
-  const chosen = drafts[Math.min(milestoneIdx, drafts.length - 1)];
+export function syncToGoogleCalendar(course: CourseWorkspace, itemIdx: number): string {
+  const drafts = scheduledItemsToCalendarDrafts(course);
+  const chosen = drafts[Math.min(itemIdx, drafts.length - 1)];
   if (!chosen) return '';
   const url = buildGoogleCalendarUrl(chosen);
   window.open(url, '_blank', 'noopener,noreferrer');
   return chosen.title;
 }
 
-/** 2. Canvas LMS Sync (.ics Canvas Calendar import + structured planner JSON) */
+/** 2. Canvas LMS Sync (.ics Canvas Calendar import) */
 export function exportForCanvasLms(course: CourseWorkspace): string {
-  const drafts = milestonesToCalendarDrafts(course);
+  const drafts = scheduledItemsToCalendarDrafts(course);
   const ics = generateIcsContent(drafts);
   const slug = course.code.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'course';
   downloadFile(`${slug}-canvas-lms-schedule.ics`, ics, 'text/calendar;charset=utf-8');
@@ -164,15 +213,15 @@ export async function exportForNotion(course: CourseWorkspace): Promise<string> 
     ),
     '',
     '## Spaced Review Schedule (Day 1 / 3 / 7 / 14)',
-    '| Stage | Target Date | Nudge | Done |',
+    '| Stage | Target Date | Focus Notes | Done |',
     '|---|---|---|---|',
-    ...course.milestones.map(
-      (m) => `| ${m.label} | ${m.dateLabel} | ${m.nudge} | ${m.completed ? 'Yes' : 'No'} |`
+    ...course.scheduledItems.map(
+      (item) => `| ${item.stage} | ${item.timeLabel} | ${item.notes} | ${item.completed ? 'Yes' : 'No'} |`
     ),
   ];
 
   if (course.analysis) {
-    lines.push('', '## Visual Concept Cards');
+    lines.push('', '## Study Cards');
     course.analysis.chunks.forEach((c, idx) => {
       lines.push(`### ${idx + 1}. ${c.title}`, c.summary, '');
     });
@@ -191,7 +240,6 @@ export async function exportForNotion(course: CourseWorkspace): Promise<string> 
 
 /** 4. Apple Reminders Sync (VTODO .ics for macOS/iOS Reminders + checklist copy) */
 export async function exportForAppleReminders(course: CourseWorkspace): Promise<string> {
-  const topic = course.analysis?.title || course.name;
   const nowStamp = toLocalIso(new Date()).replace(/[-:]/g, '') + 'Z';
 
   const lines = [
@@ -200,15 +248,15 @@ export async function exportForAppleReminders(course: CourseWorkspace): Promise<
     'PRODID:-//Hey ABI//Apple Reminders Spaced Plan//EN',
   ];
 
-  course.milestones.forEach((m, idx) => {
-    const dueStamp = m.startIso.replace(/[-:]/g, '');
+  course.scheduledItems.forEach((item, idx) => {
+    const dueStamp = item.startIso.replace(/[-:]/g, '');
     lines.push(
       'BEGIN:VTODO',
       `UID:hey-abi-rem-${Date.now()}-${idx}@heyabi.local`,
       `DTSTAMP:${nowStamp}`,
       `DUE:${dueStamp}`,
-      `SUMMARY:[${course.code}] ${m.label} — ${topic}`,
-      `DESCRIPTION:${m.nudge}`,
+      `SUMMARY:[${course.code}] ${item.title}`,
+      `DESCRIPTION:${item.notes}`,
       'STATUS:NEEDS-ACTION',
       'END:VTODO'
     );
@@ -219,8 +267,8 @@ export async function exportForAppleReminders(course: CourseWorkspace): Promise<
   const slug = course.code.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'course';
   downloadFile(`${slug}-apple-reminders.ics`, ics, 'text/calendar;charset=utf-8');
 
-  const checklist = course.milestones
-    .map((m) => `• [${course.code}] ${m.label} (${m.dateLabel}): ${m.nudge}`)
+  const checklist = course.scheduledItems
+    .map((item) => `• [${course.code}] ${item.stage} (${item.timeLabel}): ${item.notes}`)
     .join('\n');
   try {
     await navigator.clipboard.writeText(checklist);

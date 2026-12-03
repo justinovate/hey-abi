@@ -32,6 +32,37 @@
   --shadow-drawer: 8px 0 32px rgba(15, 23, 42, 0.14);
 }
 
+/* Low-Glare Calm Dark Theme ('dark' vs default 'sunlit' #F4F8F8 + #0F766E) */
+[data-theme='dark'] {
+  --bg-page: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-subtle: #162235;
+  --bg-teal-soft: #132a2e;
+  --bg-teal-pill: #134e4a;
+  --teal-primary: #0f766e;
+  --teal-hover: #14b8a6;
+  --teal-border: #1e3a42;
+  --teal-border-strong: #115e59;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --shadow-xs: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='dark'] .top-header {
+  background: rgba(15, 23, 42, 0.94);
+}
+
+[data-theme='dark'] .demo-status-pill {
+  background: rgba(30, 41, 59, 0.92);
+}
+
+[data-theme='dark'] .brand-link img,
+[data-theme='dark'] .drawer-top img {
+  filter: brightness(1.12);
+}
+
 *,
 *::before,
 *::after {

@@ -1,10 +1,13 @@
-export type OperationalCommandId = 'wake_abi' | 'switch_course' | 'quiet_mode';
-export type TaskCommandId = 'make_quiz' | 'set_reminder' | 'read_aloud';
-export type CommandId = OperationalCommandId | TaskCommandId;
+export type CommandId =
+  | 'read_aloud'
+  | 'open_study'
+  | 'open_schedule'
+  | 'export_pdf'
+  | 'export_pptx'
+  | 'export_docx';
 
 export interface VoiceCommandConfig {
   id: CommandId;
-  stage: 'operational' | 'task';
   label: string;
   enabled: boolean;
   triggers: string[];
@@ -14,6 +17,7 @@ export type FontPreset = 'sans' | 'wide' | 'mono';
 export type FontSizePreset = 'small' | 'medium' | 'large';
 export type LineHeightPreset = 'standard' | 'relaxed' | 'airy';
 export type LetterSpacingPreset = 'normal' | 'comfortable' | 'wide';
+export type ThemePreset = 'sunlit' | 'dark';
 
 export interface AccessibilitySettings {
   fontPreset: FontPreset;
@@ -21,6 +25,7 @@ export interface AccessibilitySettings {
   lineHeight: LineHeightPreset;
   letterSpacing: LetterSpacingPreset;
   calmReadingMode: boolean;
+  theme: ThemePreset;
   quietMode: boolean;
   soundEffects: boolean;
 }
@@ -112,32 +117,6 @@ export interface MicroActionStep {
   done: boolean;
 }
 
-export interface SpacedReviewMilestone {
-  id: string;
-  dayOffset: 1 | 3 | 7 | 14;
-  label: string;
-  nudge: string;
-  startIso: string;
-  endIso: string;
-  dateLabel: string;
-  completed: boolean;
-  recallScore?: number;
-}
-
-export interface CourseWorkspace {
-  id: string;
-  name: string;
-  code: string;
-  inputText: string;
-  attachedFile: AttachedFile | null;
-  analysis: AbiAnalysisResult | null;
-  understoodChunks: Record<string, boolean>;
-  quizSelections: Record<string, number>;
-  microSteps: MicroActionStep[];
-  milestones: SpacedReviewMilestone[];
-  syncLog: ConfirmedActionLog[];
-}
-
 export type SyncTargetApp = 'google-calendar' | 'canvas-lms' | 'notion' | 'apple-reminders';
 
 export interface DriveConfig {
@@ -190,4 +169,21 @@ export interface ScheduledStudyItem {
   timeLabel: string;
   stage: SpacedReviewStage;
   notes: string;
+  completed?: boolean;
+}
+
+export interface CourseWorkspace {
+  id: string;
+  name: string;
+  code: string;
+  inputText: string;
+  attachedFile: AttachedFile | null;
+  analysis: AbiAnalysisResult | null;
+  understoodChunks: Record<string, boolean>;
+  quizSelections: Record<string, number>;
+  microSteps: MicroActionStep[];
+  scheduledItems: ScheduledStudyItem[];
+  learningCurve: LearningSessionPoint[];
+  driveFiles: DriveFileEntry[];
+  syncLog: ConfirmedActionLog[];
 }
