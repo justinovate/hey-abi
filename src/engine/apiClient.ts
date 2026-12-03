@@ -1,0 +1,193 @@
+import {
+  AbiAnalysisResult,
+  AttachedFile,
+  DriveConfig,
+  DriveFileEntry,
+} from '../types/abi';
+import { runDeterministicAnalysis } from './deterministicEngine';
+import { DEFAULT_DRIVE_FOLDER_NAME } from '../data/commands';
+
+export interface BackendHealth {
+  reachable: boolean;
+  geminiConfigured: boolean;
+  model: string;
+  driveConfigured: boolean;
+  driveFolderName: string;
+}
+
+export async function fetchBackendHealth(): Promise<BackendHealth> {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) throw new Error('Health check failed');
+    const data = await res.json();
+    return {
+      reachable: true,
+      geminiConfigured: Boolean(data.geminiConfigured),
+      model: data.model || 'gemini-4-hydrogen',
+      driveConfigured: Boolean(data.driveConfigured),
+      driveFolderName: data.driveFolderName || DEFAULT_DRIVE_FOLDER_NAME,
+    };
+  } catch {
+    return {
+      reachable: false,
+      geminiConfigured: false,
+      model: 'Deterministic Local Parser',
+      driveConfigured: false,
+      driveFolderName: DEFAULT_DRIVE_FOLDER_NAME,
+    };
+  }
+}
+
+export interface AnalyzeOptions {
+  text: string;
+  file?: AttachedFile | null;
+  focusAction?: string;
+  forceOffline?: boolean;
+  ephemeralApiKey?: string;
+}
+
+export interface AnalyzeResponse {
+  result: AbiAnalysisResult;
+  notice?: string;
+}
+
+export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<AnalyzeResponse> {
+  const { text, file, focusAction = 'full', forceOffline = false, ephemeralApiKey = '' } = options;
+
+  if (forceOffline) {
+    return {
+      result: runDeterministicAnalysis(text, file),
+      notice: 'Processed locally in Offline Fallback mode.',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: text.trim() || file?.extractedText || '',
+        attachment:
+          file && file.base64 && (file.kind === 'image' || file.kind === 'pdf')
+            ? { base64: file.base64, mimeType: file.mimeType, name: file.name }
+            : null,
+        focusAction,
+        ephemeralApiKey: ephemeralApiKey.trim() || undefined,
+      }),
+    });
+
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const data = await res.json();
+    if (!data.useFallback && data.result) {
+      return {
+        result: data.result as AbiAnalysisResult,
+        notice: `Processed with Gemini (${data.result.model}).`,
+      };
+    }
+
+    return {
+      result: runDeterministicAnalysis(text, file),
+      notice: data.reason || 'Processed with deterministic local fallback.',
+    };
+  } catch {
+    return {
+      result: runDeterministicAnalysis(text, file),
+      notice: 'Processed offline with deterministic local fallback.',
+    };
+  }
+}
+
+export async function listDriveFolder(config: DriveConfig): Promise<{
+  ok: boolean;
+  mode: 'google-drive-api' | 'webhook' | 'local-mirror';
+  files: DriveFileEntry[];
+  notice?: string;
+}> {
+  try {
+    const res = await fetch('/api/drive/list', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    const data = await res.json();
+    const files: DriveFileEntry[] = Array.isArray(data.files)
+      ? data.files.map((f: Record<string, string>) => ({
+          id: f.id || `drive-${Date.now()}`,
+          name: f.name || 'Untitled',
+          mimeType: f.mimeType || 'application/octet-stream',
+          modifiedTime: f.modifiedTime || new Date().toISOString(),
+          webViewLink: f.webViewLink || null,
+          mode: data.mode || 'local-mirror',
+        }))
+      : [];
+    return {
+      ok: Boolean(data.ok),
+      mode: data.mode || 'local-mirror',
+      files,
+      notice: data.notice,
+    };
+  } catch {
+    return {
+      ok: true,
+      mode: 'local-mirror',
+      files: [],
+      notice: `Local mirror ready for "${config.folderName}".`,
+    };
+  }
+}
+
+export async function uploadFileToDriveFolder(params: {
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+  confirmedByLearner: boolean;
+  config: DriveConfig;
+}): Promise<{
+  ok: boolean;
+  mode: 'google-drive-api' | 'webhook' | 'local-mirror';
+  file?: DriveFileEntry;
+  notice?: string;
+}> {
+  try {
+    const res = await fetch('/api/drive/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: params.fileName,
+        mimeType: params.mimeType,
+        base64Data: params.base64Data,
+        confirmedByLearner: params.confirmedByLearner,
+        ...params.config,
+      }),
+    });
+    const data = await res.json();
+    const entry: DriveFileEntry = {
+      id: data.file?.id || `local-${Date.now()}`,
+      name: data.file?.name || params.fileName,
+      mimeType: data.file?.mimeType || params.mimeType,
+      modifiedTime: data.file?.modifiedTime || new Date().toISOString(),
+      webViewLink: data.file?.webViewLink || null,
+      mode: data.mode || 'local-mirror',
+    };
+    return {
+      ok: Boolean(data.ok),
+      mode: data.mode || 'local-mirror',
+      file: entry,
+      notice: data.notice || data.error,
+    };
+  } catch {
+    return {
+      ok: true,
+      mode: 'local-mirror',
+      file: {
+        id: `local-${Date.now()}`,
+        name: params.fileName,
+        mimeType: params.mimeType,
+        modifiedTime: new Date().toISOString(),
+        mode: 'local-mirror',
+      },
+      notice: `Saved locally for "${params.config.folderName}".`,
+    };
+  }
+}
