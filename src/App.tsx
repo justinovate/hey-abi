@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AbiAnalysisResult,
   AccessibilitySettings,
-  AttachedImage,
+  AttachedFile,
   CommandId,
-  ConfirmedActionLog,
-  SamplePreset,
+  CourseWorkspace,
+  DriveConfig,
   VoiceCommandConfig,
 } from './types/abi';
-import { DEFAULT_COMMANDS, SAMPLE_PRESETS } from './data/samples';
+import { DEFAULT_COMMANDS, DEFAULT_DRIVE_FOLDER_NAME } from './data/commands';
 import { analyzeStudyMaterial, BackendHealth, fetchBackendHealth } from './engine/apiClient';
-import { runDeterministicAnalysis } from './engine/deterministicEngine';
 import {
   isWakeWordOnly,
   matchCommandFromUtterance,
@@ -18,17 +16,21 @@ import {
   useSpeechSynthesis,
   useVoiceRecognition,
 } from './hooks/useSpeech';
+import {
+  buildEbbinghausMilestones,
+  buildThreeStepMicroActions,
+  createEmptyCourseWorkspace,
+} from './utils/appSyncHelpers';
 import { AppRoute, AppShellChrome } from './components/AppShellChrome';
-import { HomePage } from './pages/HomePage';
-import { ReadChunkPage } from './pages/ReadChunkPage';
-import { QuizPage } from './pages/QuizPage';
-import { GoogleSyncPage } from './pages/GoogleSyncPage';
-import { CommandsPage } from './pages/CommandsPage';
+import { VoiceHomePage } from './pages/VoiceHomePage';
+import { CourseStudyPage } from './pages/CourseStudyPage';
+import { CourseQuizPage } from './pages/CourseQuizPage';
+import { LearningPlanSyncPage } from './pages/LearningPlanSyncPage';
 
-const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v3';
-const A11Y_STORAGE_KEY = 'hey_abi_a11y_v2';
-
-const VALID_ROUTES: AppRoute[] = ['/', '/read', '/quiz', '/sync', '/commands'];
+const A11Y_STORAGE_KEY = 'hey_abi_a11y_v3';
+const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v4';
+const COURSES_META_KEY = 'hey_abi_courses_meta_v1';
+const VALID_ROUTES: AppRoute[] = ['/', '/study', '/quiz', '/plan'];
 
 function parseRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -41,7 +43,28 @@ const DEFAULT_A11Y: AccessibilitySettings = {
   lineHeight: 'relaxed',
   letterSpacing: 'normal',
   calmReadingMode: false,
+  quietMode: false,
 };
+
+function loadSavedA11y(): AccessibilitySettings {
+  try {
+    const raw = localStorage.getItem(A11Y_STORAGE_KEY);
+    if (!raw) return DEFAULT_A11Y;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_A11Y,
+      ...parsed,
+      fontPreset: ['sans', 'wide', 'mono'].includes(parsed.fontPreset)
+        ? parsed.fontPreset
+        : DEFAULT_A11Y.fontPreset,
+      fontSize: ['small', 'medium', 'large'].includes(parsed.fontSize)
+        ? parsed.fontSize
+        : DEFAULT_A11Y.fontSize,
+    };
+  } catch {
+    return DEFAULT_A11Y;
+  }
+}
 
 function loadSavedCommands(): VoiceCommandConfig[] {
   try {
@@ -68,64 +91,74 @@ function loadSavedCommands(): VoiceCommandConfig[] {
   }
 }
 
-function loadSavedA11y(): AccessibilitySettings {
+function loadInitialCourses(): CourseWorkspace[] {
   try {
-    const raw = localStorage.getItem(A11Y_STORAGE_KEY);
-    if (!raw) return DEFAULT_A11Y;
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_A11Y,
-      ...parsed,
-      fontPreset: ['sans', 'wide', 'mono'].includes(parsed.fontPreset)
-        ? parsed.fontPreset
-        : DEFAULT_A11Y.fontPreset,
-      fontSize: ['small', 'medium', 'large'].includes(parsed.fontSize)
-        ? parsed.fontSize
-        : DEFAULT_A11Y.fontSize,
-    };
+    const raw = localStorage.getItem(COURSES_META_KEY);
+    if (raw) {
+      const meta = JSON.parse(raw) as Array<{ id: string; name: string; code: string }>;
+      if (Array.isArray(meta) && meta.length > 0) {
+        return meta.map((m) => createEmptyCourseWorkspace(m.id, m.name, m.code));
+      }
+    }
   } catch {
-    return DEFAULT_A11Y;
+    // ignore
   }
+  // Clean empty isolated workspaces — zero preloaded demo text
+  return [
+    createEmptyCourseWorkspace('course-1', 'Workspace 1', 'COURSE 1'),
+    createEmptyCourseWorkspace('course-2', 'Workspace 2', 'COURSE 2'),
+  ];
 }
 
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname));
   const [a11y, setA11y] = useState<AccessibilitySettings>(loadSavedA11y);
   const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadSavedCommands);
-  const [focusedSyncCard, setFocusedSyncCard] = useState<'calendar' | 'docs' | null>(null);
 
-  // Ephemeral session state (memory-only)
-  const [activeSampleId, setActiveSampleId] = useState<string | null>(SAMPLE_PRESETS[0].id);
-  const [inputText, setInputText] = useState<string>(SAMPLE_PRESETS[0].content);
-  const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
-  const [analysis, setAnalysis] = useState<AbiAnalysisResult | null>(() =>
-    runDeterministicAnalysis(SAMPLE_PRESETS[0].content)
-  );
-  const [understoodChunks, setUnderstoodChunks] = useState<Record<string, boolean>>({});
-  const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
-  const [actionLog, setActionLog] = useState<ConfirmedActionLog[]>([]);
+  // Isolated course workspaces (zero preloaded study text)
+  const [courses, setCourses] = useState<CourseWorkspace[]>(loadInitialCourses);
+  const [activeCourseId, setActiveCourseId] = useState<string>(() => loadInitialCourses()[0].id);
 
-  // Engine state
+  const activeCourse = courses.find((c) => c.id === activeCourseId) || courses[0];
+
+  // Engine & Sync config
+  const [driveConfig, setDriveConfig] = useState<DriveConfig>({
+    folderName: DEFAULT_DRIVE_FOLDER_NAME,
+    folderId: '',
+    accessToken: '',
+    webhookUrl: '',
+  });
   const [health, setHealth] = useState<BackendHealth>({
     reachable: false,
     geminiConfigured: false,
     model: 'Deterministic Local Parser',
+    driveConfigured: false,
+    driveFolderName: DEFAULT_DRIVE_FOLDER_NAME,
   });
   const [forceOffline, setForceOffline] = useState(false);
   const [ephemeralApiKey, setEphemeralApiKey] = useState('');
-  const [connectorUrl, setConnectorUrl] = useState('');
   const [isBusy, setIsBusy] = useState(false);
 
+  // Two-stage voice assistant state
   const [lastHeard, setLastHeard] = useState('');
   const [isAwake, setIsAwake] = useState(false);
   const [simulatingWake, setSimulatingWake] = useState(false);
   const [abiResponseText, setAbiResponseText] = useState(
     "Hi! I'm ABI. How can I help you study today?"
   );
-  const [statusText, setStatusText] = useState(`Listening for 'Hey, ABI!'...`);
+  const [statusText, setStatusText] = useState(`Listening for 'Hey, Abi'...`);
   const [statusTone, setStatusTone] = useState<'idle' | 'active' | 'warn'>('idle');
 
   const tts = useSpeechSynthesis();
+
+  const updateActiveCourse = useCallback(
+    (updater: (prev: CourseWorkspace) => CourseWorkspace) => {
+      setCourses((list) =>
+        list.map((c) => (c.id === activeCourse.id ? updater(c) : c))
+      );
+    },
+    [activeCourse.id]
+  );
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     setRoute(nextRoute);
@@ -157,7 +190,16 @@ export default function App() {
     }
   }, [commands]);
 
-  // Apply Dyslexia & Sensory Comfort CSS variables
+  useEffect(() => {
+    try {
+      const meta = courses.map(({ id, name, code }) => ({ id, name, code }));
+      localStorage.setItem(COURSES_META_KEY, JSON.stringify(meta));
+    } catch {
+      // ignore
+    }
+  }, [courses]);
+
+  // Apply Display Comfort variables
   useEffect(() => {
     const root = document.documentElement;
     const fontMap = {
@@ -165,26 +207,14 @@ export default function App() {
       wide: "'Atkinson Hyperlegible', 'Lexend', Verdana, sans-serif",
       mono: "'JetBrains Mono', 'Cascadia Mono', ui-monospace, monospace",
     };
-    const sizeMap = {
-      small: '15px',
-      medium: '17.5px',
-      large: '20.5px',
-    };
-    const lineMap = {
-      standard: '1.6',
-      relaxed: '1.95',
-      airy: '2.2',
-    };
+    const sizeMap = { small: '15px', medium: '17.5px', large: '20.5px' };
+    const lineMap = { standard: '1.6', relaxed: '1.95', airy: '2.2' };
     const letterMap = {
       normal: a11y.fontPreset === 'wide' ? '0.05em' : '0.01em',
       comfortable: a11y.fontPreset === 'wide' ? '0.08em' : '0.04em',
       wide: a11y.fontPreset === 'wide' ? '0.11em' : '0.075em',
     };
-    const wordMap = {
-      sans: '0.02em',
-      wide: '0.15em',
-      mono: '0.02em',
-    };
+    const wordMap = { sans: '0.02em', wide: '0.15em', mono: '0.02em' };
 
     root.style.setProperty('--abi-font-family', fontMap[a11y.fontPreset]);
     root.style.setProperty('--abi-font-size', sizeMap[a11y.fontSize]);
@@ -202,23 +232,24 @@ export default function App() {
     setStatusTone(tone);
   }, []);
 
-  const speakShortFeedback = useCallback(
-    (message: string) => {
+  const speakIfAudible = useCallback(
+    (segments: Array<{ id: string; text: string }>) => {
+      if (a11y.quietMode) return;
       if (tts.supported) {
-        tts.speakQueue([{ id: 'voice-confirm', text: message }]);
+        tts.speakQueue(segments);
       }
     },
-    [tts]
+    [a11y.quietMode, tts]
   );
 
-  const runAnalysis = useCallback(
-    async (overrideText?: string, overrideImage?: AttachedImage | null, focusAction = 'full') => {
-      const targetText = typeof overrideText === 'string' ? overrideText : inputText;
-      const targetImage = overrideImage !== undefined ? overrideImage : attachedImage;
+  const runCourseAnalysis = useCallback(
+    async (overrideText?: string, overrideFile?: AttachedFile | null) => {
+      const targetText = typeof overrideText === 'string' ? overrideText : activeCourse.inputText;
+      const targetFile = overrideFile !== undefined ? overrideFile : activeCourse.attachedFile;
 
-      if (!targetText.trim() && !targetImage) {
-        setStatus('Load a passage on Read & Chunk first.', 'warn');
-        navigate('/read');
+      if (!targetText.trim() && !targetFile) {
+        setStatus(`Upload a .pdf, .txt, or .md file in ${activeCourse.code} first.`, 'warn');
+        navigate('/study');
         return null;
       }
 
@@ -226,190 +257,185 @@ export default function App() {
       try {
         const { result } = await analyzeStudyMaterial({
           text: targetText,
-          image: targetImage,
-          focusAction,
+          file: targetFile,
+          focusAction: 'full',
           forceOffline,
           ephemeralApiKey,
         });
-        setAnalysis(result);
-        setUnderstoodChunks({});
-        setQuizSelections({});
-        setStatus(`Ready · ${result.chunks.length} calm cards`, 'active');
+
+        updateActiveCourse((prev) => ({
+          ...prev,
+          analysis: result,
+          understoodChunks: {},
+          quizSelections: {},
+          microSteps: buildThreeStepMicroActions(prev.name, result),
+          milestones: buildEbbinghausMilestones(result.title),
+        }));
+
+        setStatus(`${activeCourse.code} ready · ${result.chunks.length} visual cards`, 'active');
         return result;
       } finally {
         setIsBusy(false);
       }
     },
-    [inputText, attachedImage, forceOffline, ephemeralApiKey, navigate, setStatus]
+    [activeCourse, forceOffline, ephemeralApiKey, navigate, setStatus, updateActiveCourse]
   );
 
-  const speakAllCards = useCallback(
-    (target: AbiAnalysisResult | null) => {
-      if (!target) {
-        setStatus('Load a passage first to listen.', 'warn');
-        navigate('/read');
-        return;
-      }
-      tts.speakQueue(
-        target.chunks.map((c, idx) => ({
-          id: c.id,
-          text: `Card ${idx + 1}: ${c.title}. ${c.summary}`,
-        }))
-      );
-      setStatus(`Reading ${target.chunks.length} cards aloud.`, 'active');
-    },
-    [tts, navigate, setStatus]
-  );
+  const switchToNextCourse = useCallback(() => {
+    if (courses.length <= 1) return activeCourse;
+    const idx = courses.findIndex((c) => c.id === activeCourse.id);
+    const next = courses[(idx + 1) % courses.length];
+    tts.stop();
+    setActiveCourseId(next.id);
+    setStatus(`Switched to ${next.code} (${next.name}).`, 'active');
+    return next;
+  }, [courses, activeCourse, tts, setStatus]);
 
   const executeCommand = useCallback(
     async (id: CommandId, fromVoice = false) => {
       const cmd = commands.find((c) => c.id === id);
       if (!cmd || !cmd.enabled) {
-        setStatus(`"${cmd?.label || id}" is turned OFF in Commands.`, 'warn');
+        setStatus(`"${cmd?.label || id}" is toggled OFF in Customize Commands.`, 'warn');
+        return;
+      }
+
+      if (id === 'wake_abi') {
+        const greeting = "Hi! I'm ABI. How can I help you study today?";
+        if (!a11y.quietMode) playGentleChime();
+        setIsAwake(true);
+        setAbiResponseText(greeting);
+        if (!fromVoice) {
+          setLastHeard('Hey, Abi');
+          setSimulatingWake(true);
+          setTimeout(() => setSimulatingWake(false), 2600);
+        }
+        setStatus(a11y.quietMode ? 'Quiet Mode · Visual controls ready' : `Listening for 'Hey, Abi'...`, 'active');
+        speakIfAudible([{ id: 'wake-greeting', text: greeting }]);
+        return;
+      }
+
+      if (id === 'switch_course') {
+        if (!a11y.quietMode) playGentleChime();
+        const next = switchToNextCourse();
+        setIsAwake(true);
+        setAbiResponseText(`Switched to ${next.code} (${next.name}).`);
+        speakIfAudible([{ id: 'switch-course', text: `Switched to ${next.code}.` }]);
+        return;
+      }
+
+      if (id === 'quiet_mode') {
+        const nextQuiet = !a11y.quietMode;
+        if (nextQuiet) tts.stop();
+        setA11y((prev) => ({ ...prev, quietMode: nextQuiet }));
+        setIsAwake(true);
+        setAbiResponseText(
+          nextQuiet
+            ? 'Quiet mode is ON. Audio is muted — use one-tap visual buttons.'
+            : 'Quiet mode is OFF. Voice playback is ready.'
+        );
+        setStatus(nextQuiet ? 'Quiet Mode ON' : 'Quiet Mode OFF', 'active');
+        return;
+      }
+
+      if (id === 'make_quiz') {
+        if (!a11y.quietMode) playGentleChime();
+        navigate('/quiz');
+        const msg = activeCourse.analysis
+          ? `Opened illustrated quiz for ${activeCourse.code}.`
+          : `Upload a file in ${activeCourse.code} to build an illustrated quiz.`;
+        setStatus(msg, 'active');
+        speakIfAudible([{ id: 'make-quiz', text: msg }]);
+        return;
+      }
+
+      if (id === 'set_reminder') {
+        if (!a11y.quietMode) playGentleChime();
+        navigate('/plan');
+        const msg = `Opened Day 1, 3, 7, and 14 study plan and reminders for ${activeCourse.code}.`;
+        setStatus(msg, 'active');
+        speakIfAudible([{ id: 'set-rem', text: msg }]);
         return;
       }
 
       if (id === 'read_aloud') {
-        navigate('/read');
-        speakAllCards(analysis);
-        return;
-      }
-
-      if (id === 'simplify_chunk') {
-        const res = await runAnalysis(undefined, undefined, 'simplify_chunk');
-        if (res) {
-          navigate('/read');
-          if (fromVoice) speakShortFeedback(`Simplified into ${res.chunks.length} calm cards.`);
+        if (a11y.quietMode) {
+          setStatus('Quiet Mode is ON — turn off Quiet Mode to play audio.', 'warn');
+          return;
         }
-        return;
-      }
-
-      if (id === 'generate_quiz') {
-        let cur = analysis;
-        if (!cur) cur = await runAnalysis(undefined, undefined, 'generate_quiz');
-        if (cur) {
-          navigate('/quiz');
-          setStatus('Quick Check ready.', 'active');
-          if (fromVoice) speakShortFeedback('Opening your quick check quiz.');
+        navigate('/study');
+        if (!activeCourse.analysis) {
+          setStatus(`Upload a study file in ${activeCourse.code} first.`, 'warn');
+          return;
         }
-        return;
-      }
-
-      if (id === 'extract_plan' || id === 'schedule_calendar' || id === 'export_docs') {
-        let cur = analysis;
-        if (!cur) cur = await runAnalysis(undefined, undefined, id);
-        if (cur) {
-          setFocusedSyncCard(id === 'export_docs' ? 'docs' : 'calendar');
-          navigate('/sync');
-          const msg =
-            id === 'export_docs'
-              ? 'Ready to confirm and export to Google Docs.'
-              : 'Ready to confirm and schedule in Google Calendar.';
-          setStatus(msg, 'active');
-          if (fromVoice) speakShortFeedback(msg);
-        }
+        speakIfAudible([
+          {
+            id: 'bimodal-summary',
+            text: `${activeCourse.analysis.title}. ${activeCourse.analysis.summary}`,
+          },
+          ...activeCourse.analysis.chunks.map((c, idx) => ({
+            id: c.id,
+            text: `Card ${idx + 1}: ${c.title}. ${c.summary}`,
+          })),
+        ]);
+        setStatus(`Reading ${activeCourse.code} bimodal summary & cards aloud.`, 'active');
       }
     },
-    [commands, analysis, navigate, speakAllCards, runAnalysis, speakShortFeedback, setStatus]
-  );
-
-  const triggerWakeGreeting = useCallback(
-    (source: 'mic' | 'simulate' | 'voice') => {
-      const greeting = "Hi! I'm ABI. How can I help you study today?";
-      playGentleChime();
-      setIsAwake(true);
-      setAbiResponseText(greeting);
-      if (source === 'simulate') {
-        setLastHeard('Hey, ABI!');
-        setSimulatingWake(true);
-        setTimeout(() => setSimulatingWake(false), 3200);
-      }
-      setStatus(`Listening for 'Hey, ABI!'...`, 'active');
-      speakShortFeedback(greeting);
-    },
-    [speakShortFeedback, setStatus]
+    [commands, a11y.quietMode, activeCourse, navigate, switchToNextCourse, speakIfAudible, tts, setStatus]
   );
 
   const handleUtterance = useCallback(
     (utterance: string, fromVoice = false) => {
       setLastHeard(utterance);
-      const lower = utterance.toLowerCase();
-
       if (isWakeWordOnly(utterance)) {
-        triggerWakeGreeting(fromVoice ? 'voice' : 'simulate');
+        void executeCommand('wake_abi', fromVoice);
         return;
       }
-
-      if (/\b(open\s+commands|command\s+settings|customize\s+commands)\b/i.test(lower)) {
-        playGentleChime();
-        navigate('/commands');
-        setStatus('Opened Commands settings.', 'active');
-        return;
-      }
-      if (/\b(go\s+home|voice\s+home)\b/i.test(lower)) {
-        navigate('/');
-        setStatus(`Listening for 'Hey, ABI!'...`, 'active');
-        return;
-      }
-
       const { command, disabledMatch } = matchCommandFromUtterance(utterance, commands);
       if (disabledMatch) {
-        setStatus(`"${disabledMatch.label}" is turned OFF in Commands.`, 'warn');
+        setStatus(`"${disabledMatch.label}" is turned OFF in Customize Commands.`, 'warn');
         return;
       }
       if (command) {
-        playGentleChime();
-        setIsAwake(true);
-        executeCommand(command.id, fromVoice);
+        void executeCommand(command.id, fromVoice);
       } else {
-        setStatus(`Heard "${utterance}" — try "Hey, ABI! simplify this" or "quiz me".`, 'warn');
+        setStatus(`Heard "${utterance}" — try "Switch course", "Quiet mode", "Make quiz", or "Set reminder".`, 'warn');
       }
     },
-    [commands, executeCommand, navigate, setStatus, triggerWakeGreeting]
+    [commands, executeCommand, setStatus]
   );
 
   const voice = useVoiceRecognition((text) => handleUtterance(text, true));
 
-  const handleFileUploaded = async (file: AttachedImage) => {
+  const handleFileUploaded = async (file: AttachedFile) => {
     tts.stop();
-    setActiveSampleId(null);
-    setAttachedImage(file);
     const nextText = file.extractedText?.trim() || '';
-    if (nextText) setInputText(nextText);
-    await runAnalysis(nextText, file, 'simplify_chunk');
-  };
-
-  const handleLoadSample = async (preset: SamplePreset) => {
-    tts.stop();
-    setActiveSampleId(preset.id);
-    setInputText(preset.content);
-    setAttachedImage(null);
-    await runAnalysis(preset.content, null, 'full');
-  };
-
-  const handleClearSession = () => {
-    tts.stop();
-    setActiveSampleId(null);
-    setInputText('');
-    setAttachedImage(null);
-    setAnalysis(null);
-    setUnderstoodChunks({});
-    setQuizSelections({});
-    setActionLog([]);
-    setEphemeralApiKey('');
-    setLastHeard('');
-    setFocusedSyncCard(null);
-    setStatus('Session cleared.', 'idle');
-    navigate('/');
-  };
-
-  const appendConfirmedLog = (type: 'calendar' | 'docs', title: string, method: string) => {
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    setActionLog((prev) => [
-      { id: `${Date.now()}-${Math.random()}`, type, title, method, timestamp },
+    updateActiveCourse((prev) => ({
       ...prev,
-    ]);
-    setStatus(`Confirmed · ${method}`, 'active');
+      attachedFile: file,
+      inputText: nextText || prev.inputText,
+    }));
+    const res = await runCourseAnalysis(nextText, file);
+    if (res) {
+      speakIfAudible([
+        {
+          id: 'file-ready',
+          text: `${file.name} is ready in ${activeCourse.code} with ${res.chunks.length} visual cards.`,
+        },
+      ]);
+    }
+  };
+
+  const handleAddCourse = (name: string, code: string) => {
+    const created = createEmptyCourseWorkspace(`course-${Date.now()}`, name, code);
+    setCourses((prev) => [...prev, created]);
+    setActiveCourseId(created.id);
+    setStatus(`Created isolated workspace ${code}.`, 'active');
+  };
+
+  const handleClearActiveCourse = () => {
+    tts.stop();
+    updateActiveCourse((prev) => createEmptyCourseWorkspace(prev.id, prev.name, prev.code));
+    setStatus(`Cleared ${activeCourse.code} workspace.`, 'idle');
   };
 
   const isGeminiActive = !forceOffline && (health.geminiConfigured || Boolean(ephemeralApiKey.trim()));
@@ -419,12 +445,19 @@ export default function App() {
     <div className="app-shell">
       <AppShellChrome
         currentRoute={route}
-        onNavigate={(next) => {
-          setFocusedSyncCard(null);
-          navigate(next);
+        onNavigate={navigate}
+        courses={courses}
+        activeCourseId={activeCourse.id}
+        onSelectCourse={(id) => {
+          tts.stop();
+          setActiveCourseId(id);
         }}
+        onAddCourse={handleAddCourse}
         settings={a11y}
-        onChangeSettings={setA11y}
+        onChangeSettings={(next) => {
+          if (next.quietMode && !a11y.quietMode) tts.stop();
+          setA11y(next);
+        }}
         onResetSettings={() => setA11y(DEFAULT_A11Y)}
         engineLabel={engineLabel}
         serverHasKey={health.geminiConfigured}
@@ -434,82 +467,16 @@ export default function App() {
         onToggleForceOffline={setForceOffline}
         ephemeralApiKey={ephemeralApiKey}
         onChangeEphemeralApiKey={setEphemeralApiKey}
-        connectorUrl={connectorUrl}
-        onChangeConnectorUrl={setConnectorUrl}
-        onClearSession={handleClearSession}
+        driveConfig={driveConfig}
+        onChangeDriveConfig={setDriveConfig}
+        onClearActiveCourse={handleClearActiveCourse}
       />
 
       <main className="page-canvas" id="page-main">
         {route === '/' && (
-          <HomePage
-            voice={voice}
-            tts={tts}
-            isAwake={isAwake}
-            simulatingWake={simulatingWake}
-            abiResponseText={abiResponseText}
-            lastHeard={lastHeard}
-            statusText={statusText}
-            statusTone={statusTone}
-            isBusy={isBusy}
-            onTriggerWakeGreeting={(src) => triggerWakeGreeting(src)}
-            onNavigate={navigate}
-            onTypedUtterance={(text) => handleUtterance(text, false)}
-          />
-        )}
-
-        {route === '/read' && (
-          <ReadChunkPage
-            settings={a11y}
-            onChangeSettings={setA11y}
-            inputText={inputText}
-            onChangeText={(v) => {
-              setInputText(v);
-              setActiveSampleId(null);
-            }}
-            attachedFile={attachedImage}
-            onFileUploaded={handleFileUploaded}
-            onClearFile={() => setAttachedImage(null)}
-            activeSampleId={activeSampleId}
-            onLoadSample={handleLoadSample}
-            onAnalyze={() => runAnalysis()}
-            isBusy={isBusy}
-            analysis={analysis}
-            understoodChunks={understoodChunks}
-            onToggleDone={(id) =>
-              setUnderstoodChunks((prev) => ({ ...prev, [id]: !prev[id] }))
-            }
-            tts={tts}
-            onSpeakAll={() => speakAllCards(analysis)}
-            onSpeakCard={(id, text) => tts.speakQueue([{ id, text }])}
-          />
-        )}
-
-        {route === '/quiz' && (
-          <QuizPage
-            analysis={analysis}
-            quizSelections={quizSelections}
-            onSelectOption={(qId, idx) =>
-              setQuizSelections((prev) => ({ ...prev, [qId]: idx }))
-            }
-            onResetQuiz={() => setQuizSelections({})}
-            onSpeakQuestion={(id, text) => tts.speakQueue([{ id, text }])}
-            onGoToRead={() => navigate('/read')}
-          />
-        )}
-
-        {route === '/sync' && (
-          <GoogleSyncPage
-            analysis={analysis}
-            connectorUrl={connectorUrl}
-            focusedCard={focusedSyncCard}
-            actionLog={actionLog}
-            onConfirmedAction={appendConfirmedLog}
-            onGoToRead={() => navigate('/read')}
-          />
-        )}
-
-        {route === '/commands' && (
-          <CommandsPage
+          <VoiceHomePage
+            activeCourse={activeCourse}
+            quietMode={a11y.quietMode}
             commands={commands}
             onToggleCommand={(id) =>
               setCommands((prev) =>
@@ -525,7 +492,110 @@ export default function App() {
               setCommands(DEFAULT_COMMANDS);
               setStatus('Default commands restored.', 'active');
             }}
-            onTestCommand={(id) => executeCommand(id, false)}
+            voice={voice}
+            tts={tts}
+            isAwake={isAwake}
+            simulatingWake={simulatingWake}
+            abiResponseText={abiResponseText}
+            lastHeard={lastHeard}
+            statusText={statusText}
+            statusTone={statusTone}
+            isBusy={isBusy}
+            onExecuteCommand={(id) => void executeCommand(id, false)}
+            onNavigate={navigate}
+            onTypedUtterance={(text) => handleUtterance(text, false)}
+          />
+        )}
+
+        {route === '/study' && (
+          <CourseStudyPage
+            course={activeCourse}
+            settings={a11y}
+            onChangeSettings={setA11y}
+            onSwitchCourse={() => void switchToNextCourse()}
+            onChangeText={(val) =>
+              updateActiveCourse((prev) => ({ ...prev, inputText: val }))
+            }
+            onFileUploaded={handleFileUploaded}
+            onClearFile={() =>
+              updateActiveCourse((prev) => ({ ...prev, attachedFile: null }))
+            }
+            onAnalyzeText={() => void runCourseAnalysis()}
+            isBusy={isBusy}
+            onToggleChunkDone={(chunkId) =>
+              updateActiveCourse((prev) => ({
+                ...prev,
+                understoodChunks: {
+                  ...prev.understoodChunks,
+                  [chunkId]: !prev.understoodChunks[chunkId],
+                },
+              }))
+            }
+            onToggleMicroStep={(stepId) =>
+              updateActiveCourse((prev) => ({
+                ...prev,
+                microSteps: prev.microSteps.map((s) =>
+                  s.id === stepId ? { ...s, done: !s.done } : s
+                ),
+              }))
+            }
+            tts={tts}
+            onSpeakSummary={() => void executeCommand('read_aloud', false)}
+            onSpeakCard={(id, text) => speakIfAudible([{ id, text }])}
+          />
+        )}
+
+        {route === '/quiz' && (
+          <CourseQuizPage
+            course={activeCourse}
+            quietMode={a11y.quietMode}
+            onSelectOption={(qId, idx) =>
+              updateActiveCourse((prev) => ({
+                ...prev,
+                quizSelections: { ...prev.quizSelections, [qId]: idx },
+              }))
+            }
+            onResetQuiz={() =>
+              updateActiveCourse((prev) => ({ ...prev, quizSelections: {} }))
+            }
+            onSpeakQuestion={(id, text) => speakIfAudible([{ id, text }])}
+            onGoToStudy={() => navigate('/study')}
+          />
+        )}
+
+        {route === '/plan' && (
+          <LearningPlanSyncPage
+            course={activeCourse}
+            driveConfig={driveConfig}
+            onToggleMilestone={(milestoneId) =>
+              updateActiveCourse((prev) => ({
+                ...prev,
+                milestones: prev.milestones.map((m) =>
+                  m.id === milestoneId ? { ...m, completed: !m.completed } : m
+                ),
+              }))
+            }
+            onToggleMicroStep={(stepId) =>
+              updateActiveCourse((prev) => ({
+                ...prev,
+                microSteps: prev.microSteps.map((s) =>
+                  s.id === stepId ? { ...s, done: !s.done } : s
+                ),
+              }))
+            }
+            onRecordSync={(type, title, method) => {
+              const timestamp = new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              });
+              updateActiveCourse((prev) => ({
+                ...prev,
+                syncLog: [
+                  { id: `${Date.now()}`, type, title, method, timestamp },
+                  ...prev.syncLog,
+                ],
+              }));
+            }}
           />
         )}
       </main>

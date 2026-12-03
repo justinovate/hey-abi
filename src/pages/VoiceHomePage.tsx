@@ -1,0 +1,411 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BellRing,
+  CheckCircle2,
+  FileUp,
+  FolderOpen,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  RotateCcw,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { CommandId, CourseWorkspace, VoiceCommandConfig } from '../types/abi';
+import { AppRoute } from '../components/AppShellChrome';
+import { useLiveAudioWaveform } from '../hooks/useSpeech';
+
+interface VoiceHomePageProps {
+  activeCourse: CourseWorkspace;
+  quietMode: boolean;
+  commands: VoiceCommandConfig[];
+  onToggleCommand: (id: CommandId) => void;
+  onUpdateTriggers: (id: CommandId, triggers: string[]) => void;
+  onResetCommands: () => void;
+  voice: {
+    supported: boolean;
+    listening: boolean;
+    needsGestureToArm: boolean;
+    interimTranscript: string;
+    errorMessage: string | null;
+    startListening: (opts?: { silent?: boolean; continuous?: boolean }) => void;
+    stopListening: () => void;
+    clearError: () => void;
+  };
+  tts: {
+    supported: boolean;
+    speaking: boolean;
+    paused: boolean;
+    togglePause: () => void;
+    stop: () => void;
+  };
+  isAwake: boolean;
+  simulatingWake: boolean;
+  abiResponseText: string;
+  lastHeard: string;
+  statusText: string;
+  statusTone: 'idle' | 'active' | 'warn';
+  isBusy: boolean;
+  onExecuteCommand: (id: CommandId) => void;
+  onNavigate: (route: AppRoute) => void;
+  onTypedUtterance: (text: string) => void;
+}
+
+export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
+  activeCourse,
+  quietMode,
+  commands,
+  onToggleCommand,
+  onUpdateTriggers,
+  onResetCommands,
+  voice,
+  tts,
+  isAwake,
+  simulatingWake,
+  abiResponseText,
+  lastHeard,
+  statusText,
+  statusTone,
+  isBusy,
+  onExecuteCommand,
+  onNavigate,
+  onTypedUtterance,
+}) => {
+  const [typed, setTyped] = useState('');
+  const [showCustomize, setShowCustomize] = useState(false);
+
+  useEffect(() => {
+    if (!voice.supported || quietMode) return;
+    voice.startListening({ silent: true, continuous: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!voice.needsGestureToArm || quietMode) return;
+    const arm = () => voice.startListening({ silent: true, continuous: true });
+    window.addEventListener('pointerdown', arm, { once: true });
+    window.addEventListener('keydown', arm, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', arm);
+      window.removeEventListener('keydown', arm);
+    };
+  }, [voice, quietMode]);
+
+  const isEnabled = (id: CommandId) => commands.find((c) => c.id === id)?.enabled ?? true;
+  const waveActive = voice.listening || simulatingWake || (!quietMode && tts.speaking);
+  const waveLevels = useLiveAudioWaveform(voice.listening, simulatingWake || (!quietMode && tts.speaking), 15);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!typed.trim()) return;
+    onTypedUtterance(typed.trim());
+    setTyped('');
+  };
+
+  const handleGiantMic = () => {
+    if (voice.errorMessage) voice.clearError();
+    if (!quietMode && !voice.listening) {
+      voice.startListening({ silent: false, continuous: true });
+    }
+    onExecuteCommand('wake_abi');
+  };
+
+  const pillLabel = quietMode
+    ? 'Quiet Mode · One-tap visual controls active'
+    : voice.errorMessage
+      ? voice.errorMessage
+      : voice.listening && voice.interimTranscript
+        ? `Hearing: "${voice.interimTranscript}"`
+        : voice.listening || simulatingWake
+          ? `Listening for 'Hey, Abi'...`
+          : statusText;
+
+  const pillTone =
+    voice.errorMessage || statusTone === 'warn'
+      ? 'warn'
+      : quietMode || voice.listening || isAwake || statusTone === 'active'
+        ? 'active'
+        : '';
+
+  return (
+    <section className="home-stage" aria-label="Two-Stage Voice and One-Tap Visual Controls">
+      <span className={`status-pill ${pillTone}`} role="status">
+        <span>{pillLabel}</span>
+      </span>
+
+      {/* Giant Circular Mic + Concentric Halos */}
+      <div className={`giant-mic-wrap ${waveActive ? 'active' : ''}`}>
+        <span className="mic-halo-ring ring-2" aria-hidden="true" />
+        <span className="mic-halo-ring ring-1" aria-hidden="true" />
+        <button
+          type="button"
+          className={`giant-mic-btn ${voice.listening || simulatingWake ? 'listening' : ''}`}
+          onClick={handleGiantMic}
+          aria-pressed={voice.listening || isAwake}
+          aria-label="Wake Hey, Abi voice assistant"
+        >
+          {quietMode ? (
+            <VolumeX size={44} strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Mic size={46} strokeWidth={2} aria-hidden="true" />
+          )}
+          <span className="giant-mic-label">Hey, ABI!</span>
+        </button>
+      </div>
+
+      {/* Live Audio Waveform Bars */}
+      <div
+        className={`audio-wave-stage ${waveActive ? 'active' : ''}`}
+        role="img"
+        aria-label={waveActive ? 'Live audio waveform active' : 'Audio waveform idle'}
+      >
+        {waveLevels.map((lvl, idx) => (
+          <span
+            key={idx}
+            className="audio-wave-bar"
+            style={{ height: `${Math.round(8 + lvl * 26)}px` }}
+          />
+        ))}
+      </div>
+
+      {/* Spoken / Visual Response Card */}
+      {isAwake && (
+        <div className="abi-greeting-card" role="status">
+          <img
+            src="/abi-logo-icon.png"
+            alt="Hey, ABI!"
+            width={36}
+            height={36}
+            style={{ width: 36, height: 36, borderRadius: 9, objectFit: 'cover' }}
+          />
+          <p className="abi-spoken-text readable-surface">&ldquo;{abiResponseText}&rdquo;</p>
+          {lastHeard && (
+            <div style={{ fontSize: 12.5, color: '#475569', marginTop: -8 }}>
+              Command: <strong>&ldquo;{lastHeard}&rdquo;</strong>
+            </div>
+          )}
+          {tts.supported && tts.speaking && (
+            <div className="tts-pill">
+              <Volume2 size={14} aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                onClick={tts.togglePause}
+                aria-label={tts.paused ? 'Resume' : 'Pause'}
+              >
+                {tts.paused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                onClick={tts.stop}
+                aria-label="Stop"
+              >
+                <Square size={11} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Two-Stage One-Tap Visual Control Grid (Works silently in libraries / non-verbal moments) */}
+      <div className="two-stage-grid">
+        {/* Stage 1: Operational Wake & Mode Triggers */}
+        <div className="stage-box">
+          <span className="stage-box-label">1 · Mode &amp; Course</span>
+          <div className="stage-btn-row">
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('wake_abi')}
+              onClick={() => onExecuteCommand('wake_abi')}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              <span>Hey, Abi</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('switch_course')}
+              onClick={() => onExecuteCommand('switch_course')}
+            >
+              <FolderOpen size={15} aria-hidden="true" />
+              <span>Switch Course ({activeCourse.code})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`task-pill-btn ${quietMode ? 'selected-pill' : ''}`}
+              disabled={!isEnabled('quiet_mode')}
+              onClick={() => onExecuteCommand('quiet_mode')}
+              aria-pressed={quietMode}
+            >
+              {quietMode ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+              <span>{quietMode ? 'Quiet Mode: ON' : 'Quiet Mode'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Stage 2: Task Commands */}
+        <div className="stage-box">
+          <span className="stage-box-label">2 · Study Tasks</span>
+          <div className="stage-btn-row">
+            <button
+              type="button"
+              className="task-pill-btn"
+              onClick={() => onNavigate('/study')}
+            >
+              <FileUp size={15} aria-hidden="true" />
+              <span>Upload File</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('make_quiz')}
+              onClick={() => onExecuteCommand('make_quiz')}
+            >
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <span>Make Quiz</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('set_reminder')}
+              onClick={() => onExecuteCommand('set_reminder')}
+            >
+              <BellRing size={15} aria-hidden="true" />
+              <span>Set Reminder</span>
+            </button>
+
+            <button
+              type="button"
+              className="task-pill-btn"
+              disabled={!isEnabled('read_aloud')}
+              onClick={() => onExecuteCommand('read_aloud')}
+            >
+              <Volume2 size={15} aria-hidden="true" />
+              <span>Read Aloud</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Typed Fallback + Customize Toggleable Commands Button */}
+      <div style={{ width: '100%', maxWidth: 560, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <form className="typed-fallback-form" style={{ flex: 1 }} onSubmit={handleSubmit}>
+          <input
+            type="text"
+            className="typed-fallback-input"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Say or type: 'Switch course', 'Quiet mode', 'Make quiz'..."
+            aria-label="Type a voice command"
+          />
+          <button
+            type="submit"
+            className="btn btn-primary btn-sm"
+            disabled={!typed.trim() || isBusy}
+            aria-label="Run command"
+          >
+            <Send size={14} aria-hidden="true" />
+          </button>
+        </form>
+
+        {voice.listening && (
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 42, height: 42 }}
+            onClick={voice.stopListening}
+            aria-label="Pause microphone"
+            title="Pause Mic"
+          >
+            <MicOff size={16} aria-hidden="true" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`icon-btn ${showCustomize ? 'active' : ''}`}
+          style={{ width: 42, height: 42 }}
+          onClick={() => setShowCustomize((v) => !v)}
+          aria-expanded={showCustomize}
+          aria-label="Customize toggleable voice commands"
+          title="Customize Commands"
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Customizable Toggleable Commands Panel (persisted in localStorage) */}
+      {showCustomize && (
+        <div className="page-card" style={{ width: '100%', maxWidth: 640, textAlign: 'left' }}>
+          <div className="page-head">
+            <strong style={{ fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <SlidersHorizontal size={16} color="#0F766E" aria-hidden="true" />
+              <span>Customize Commands</span>
+            </strong>
+            <button type="button" className="btn btn-outline btn-sm" onClick={onResetCommands}>
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
+            {commands.map((cmd) => (
+              <div
+                key={cmd.id}
+                className="command-row-card"
+                style={{ padding: 12, opacity: cmd.enabled ? 1 : 0.58 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>{cmd.label}</strong>
+                    <span className="term-chip" style={{ fontSize: 10.5 }}>
+                      {cmd.stage === 'operational' ? 'Mode' : 'Task'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cmd.enabled}
+                    aria-label={`Toggle ${cmd.label}`}
+                    className={`toggle-switch ${cmd.enabled ? 'on' : ''}`}
+                    onClick={() => onToggleCommand(cmd.id)}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  className="form-input"
+                  disabled={!cmd.enabled}
+                  value={cmd.triggers.join(', ')}
+                  aria-label={`${cmd.label} voice triggers`}
+                  onChange={(e) => {
+                    const next = e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    onUpdateTriggers(cmd.id, next);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

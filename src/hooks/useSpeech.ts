@@ -128,14 +128,14 @@ export function matchCommandFromUtterance(
     }
   }
 
-  // 2. Fallback keyword intent matching for natural variations
+  // 2. Fallback keyword intent matching for two-stage operational & task commands
   const intentRules: Array<{ id: CommandId; regex: RegExp }> = [
-    { id: 'read_aloud', regex: /\b(read|speak|listen|audio|basahin|basa)\b/i },
-    { id: 'simplify_chunk', regex: /\b(simplify|chunk|break\s*down|summarize|explain|decode|idiom|paki\s*explain|madali)\b/i },
-    { id: 'generate_quiz', regex: /\b(quiz|recall|test\s*me|questions|practice|mag-?quiz)\b/i },
-    { id: 'schedule_calendar', regex: /\b(schedule\s*study|study\s*block|calendar|gcal|ics|schedule|remind|i-?schedule)\b/i },
-    { id: 'extract_plan', regex: /\b(deadline|deadlines|plan|sprint|sprints|due|tasks)\b/i },
-    { id: 'export_docs', regex: /\b(export\s*doc|docs|google\s*doc|export|study\s*guide|download\s*guide|save\s*doc)\b/i },
+    { id: 'switch_course', regex: /\b(switch\s*course|next\s*course|change\s*course|other\s*course)\b/i },
+    { id: 'quiet_mode', regex: /\b(quiet\s*mode|silent\s*mode|mute|unmute|quiet)\b/i },
+    { id: 'make_quiz', regex: /\b(make\s*quiz|quiz|recall|test\s*me|practice)\b/i },
+    { id: 'set_reminder', regex: /\b(set\s*reminder|reminder|schedule|calendar|canvas|notion|apple\s*reminder|learning\s*curve|plan|day\s*1|day\s*3|day\s*7|day\s*14)\b/i },
+    { id: 'read_aloud', regex: /\b(read\s*aloud|read|speak|listen|summary|basahin)\b/i },
+    { id: 'wake_abi', regex: /^(hey|hi|hello|ok|okay)\s+a+b+[iy]+$/i },
   ];
 
   for (const rule of intentRules) {

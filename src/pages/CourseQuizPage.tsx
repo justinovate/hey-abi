@@ -4,66 +4,76 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FileUp,
   Lightbulb,
   RotateCcw,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { AbiAnalysisResult } from '../types/abi';
+import { CourseWorkspace } from '../types/abi';
+import { ConceptVisualSvg, pickVisualKind } from '../components/ConceptVisualSvg';
 
-interface QuizPageProps {
-  analysis: AbiAnalysisResult | null;
-  quizSelections: Record<string, number>;
+interface CourseQuizPageProps {
+  course: CourseWorkspace;
+  quietMode: boolean;
   onSelectOption: (qId: string, idx: number) => void;
   onResetQuiz: () => void;
   onSpeakQuestion: (id: string, text: string) => void;
-  onGoToRead: () => void;
+  onGoToStudy: () => void;
 }
 
-export const QuizPage: React.FC<QuizPageProps> = ({
-  analysis,
-  quizSelections,
+export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
+  course,
+  quietMode,
   onSelectOption,
   onResetQuiz,
   onSpeakQuestion,
-  onGoToRead,
+  onGoToStudy,
 }) => {
   const [currentIdx, setCurrentIdx] = useState(0);
 
   useEffect(() => {
     setCurrentIdx(0);
-  }, [analysis]);
+  }, [course.id, course.analysis]);
 
-  if (!analysis || analysis.quiz.length === 0) {
+  if (!course.analysis || course.analysis.quiz.length === 0) {
     return (
-      <section className="page-card" style={{ alignItems: 'center', textAlign: 'center', padding: '48px 24px' }}>
-        <CheckCircle2 size={34} color="#0F766E" aria-hidden="true" />
-        <h1 className="page-title">Quick Check</h1>
-        <button type="button" className="btn btn-primary" onClick={onGoToRead}>
-          Load a Passage First
+      <section className="page-card" style={{ alignItems: 'center', textAlign: 'center', padding: '52px 24px', gap: 14 }}>
+        <CheckCircle2 size={32} color="#0F766E" aria-hidden="true" />
+        <h1 className="page-title" style={{ justifyContent: 'center' }}>
+          {course.code} Illustrated Quiz
+        </h1>
+        <p style={{ margin: 0, fontSize: 14.5, color: '#475569', maxWidth: '40ch' }}>
+          Upload a .pdf, .txt, or .md file in <strong>{course.code}</strong> to generate an illustrated active-recall check.
+        </p>
+        <button type="button" className="btn btn-primary" onClick={onGoToStudy}>
+          <FileUp size={15} aria-hidden="true" />
+          <span>Upload Study File</span>
         </button>
       </section>
     );
   }
 
-  const total = analysis.quiz.length;
+  const total = course.analysis.quiz.length;
   const safeIdx = Math.min(currentIdx, total - 1);
-  const q = analysis.quiz[safeIdx];
-  const picked = quizSelections[q.id];
+  const q = course.analysis.quiz[safeIdx];
+  const picked = course.quizSelections[q.id];
   const hasPicked = typeof picked === 'number';
   const isCorrect = hasPicked && picked === q.correctIndex;
+  const visualKind = q.visualKind || pickVisualKind(q.question, safeIdx);
 
   return (
-    <section className="page-card" aria-label="Active-Recall Quiz">
+    <section className="page-card" aria-label="Illustrated Active-Recall Quiz">
       <div className="page-head">
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <h1 className="page-title">
             <CheckCircle2 size={20} color="#0F766E" aria-hidden="true" />
-            <span>Quick Check</span>
+            <span>{course.code} Quiz</span>
           </h1>
 
           <div className="step-dots" role="group" aria-label="Question steps">
-            {analysis.quiz.map((item, idx) => {
-              const answered = typeof quizSelections[item.id] === 'number';
+            {course.analysis.quiz.map((item, idx) => {
+              const answered = typeof course.quizSelections[item.id] === 'number';
               return (
                 <button
                   key={item.id}
@@ -71,7 +81,6 @@ export const QuizPage: React.FC<QuizPageProps> = ({
                   className={`step-dot ${idx === safeIdx ? 'active' : answered ? 'answered' : ''}`}
                   onClick={() => setCurrentIdx(idx)}
                   aria-label={`Question ${idx + 1}`}
-                  aria-current={idx === safeIdx ? 'step' : undefined}
                 >
                   {idx + 1}
                 </button>
@@ -84,6 +93,7 @@ export const QuizPage: React.FC<QuizPageProps> = ({
           <button
             type="button"
             className="icon-btn"
+            disabled={quietMode}
             onClick={() =>
               onSpeakQuestion(
                 q.id,
@@ -93,9 +103,9 @@ export const QuizPage: React.FC<QuizPageProps> = ({
               )
             }
             aria-label="Read question aloud"
-            title="Listen"
+            title={quietMode ? 'Quiet Mode ON' : 'Read Aloud'}
           >
-            <Volume2 size={16} aria-hidden="true" />
+            {quietMode ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
           </button>
 
           <button
@@ -113,9 +123,12 @@ export const QuizPage: React.FC<QuizPageProps> = ({
         </div>
       </div>
 
-      {/* 1 Question at a Time */}
+      {/* Illustrated 1-Question Card */}
       <div className="quiz-box readable-surface">
-        <strong style={{ fontSize: '1.05em', color: '#1E293B' }}>{q.question}</strong>
+        <div className="dual-coding-row" style={{ alignItems: 'center' }}>
+          <ConceptVisualSvg kind={visualKind} size={60} />
+          <strong style={{ fontSize: '1.05em', color: '#1E293B', flex: 1 }}>{q.question}</strong>
+        </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {q.options.map((opt, idx) => {
@@ -173,7 +186,6 @@ export const QuizPage: React.FC<QuizPageProps> = ({
         )}
       </div>
 
-      {/* Prev / Next */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           type="button"
@@ -184,11 +196,9 @@ export const QuizPage: React.FC<QuizPageProps> = ({
           <ChevronLeft size={15} aria-hidden="true" />
           <span>Back</span>
         </button>
-
         <span style={{ fontSize: 13, color: '#475569', fontWeight: 600 }}>
           {safeIdx + 1} / {total}
         </span>
-
         <button
           type="button"
           className="btn btn-primary btn-sm"

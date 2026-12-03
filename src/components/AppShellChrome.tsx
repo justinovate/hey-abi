@@ -2,58 +2,81 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignJustify,
   BookOpen,
-  CalendarCheck2,
+  CalendarClock,
   CheckCircle2,
   Cpu,
+  FolderOpen,
   Layers,
   Menu,
   Mic,
+  Plus,
   RotateCcw,
-  SlidersHorizontal,
   Trash2,
   Type,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
-import { AccessibilitySettings, FontPreset, FontSizePreset } from '../types/abi';
+import {
+  AccessibilitySettings,
+  CourseWorkspace,
+  DriveConfig,
+  FontPreset,
+  FontSizePreset,
+} from '../types/abi';
 
-export type AppRoute = '/' | '/read' | '/quiz' | '/sync' | '/commands';
+export type AppRoute = '/' | '/study' | '/quiz' | '/plan';
 
 export const NAV_ROUTES: Array<{
   path: AppRoute;
   label: string;
   icon: React.ReactNode;
 }> = [
-  { path: '/', label: 'Voice Home', icon: <Mic size={18} aria-hidden="true" /> },
-  { path: '/read', label: 'Read & Chunk', icon: <Layers size={18} aria-hidden="true" /> },
-  { path: '/quiz', label: 'Quiz', icon: <CheckCircle2 size={18} aria-hidden="true" /> },
-  { path: '/sync', label: 'Google Sync', icon: <CalendarCheck2 size={18} aria-hidden="true" /> },
-  { path: '/commands', label: 'Commands', icon: <SlidersHorizontal size={18} aria-hidden="true" /> },
+  { path: '/', label: 'Voice & Controls', icon: <Mic size={18} aria-hidden="true" /> },
+  { path: '/study', label: 'Course Workspace', icon: <Layers size={18} aria-hidden="true" /> },
+  { path: '/quiz', label: 'Illustrated Quiz', icon: <CheckCircle2 size={18} aria-hidden="true" /> },
+  { path: '/plan', label: 'Curve & App Sync', icon: <CalendarClock size={18} aria-hidden="true" /> },
 ];
 
-/** Custom SVG Logo: Calm Soundwave + Spark Mark */
-export const AbiLogoSvg: React.FC<{ size?: number }> = ({ size = 34 }) => (
-  <svg
+/** Official Hey, ABI! Logo Components */
+export const AbiLogoIcon: React.FC<{ size?: number }> = ({ size = 34 }) => (
+  <img
+    src="/abi-logo-icon.png"
+    alt="Hey, ABI! logo"
     width={size}
     height={size}
-    viewBox="0 0 40 40"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-  >
-    <rect width="40" height="40" rx="12" fill="#0F766E" />
-    <rect x="9" y="17" width="3.2" height="8" rx="1.6" fill="#CCFBF1" />
-    <rect x="14.6" y="12" width="3.2" height="16" rx="1.6" fill="#FFFFFF" />
-    <rect x="20.2" y="15" width="3.2" height="11" rx="1.6" fill="#CCFBF1" />
-    <path
-      d="M29.5 10L30.7 13.3L34 14.5L30.7 15.7L29.5 19L28.3 15.7L25 14.5L28.3 13.3L29.5 10Z"
-      fill="#99F6E4"
-    />
-  </svg>
+    style={{
+      width: size,
+      height: size,
+      borderRadius: Math.round(size * 0.24),
+      objectFit: 'cover',
+      display: 'block',
+      flexShrink: 0,
+    }}
+  />
+);
+
+export const AbiLogoWordmark: React.FC<{ height?: number }> = ({ height = 34 }) => (
+  <img
+    src="/abi-logo-wordmark.png"
+    alt="Hey, ABI!"
+    style={{
+      height,
+      width: 'auto',
+      display: 'block',
+      objectFit: 'contain',
+      flexShrink: 0,
+    }}
+  />
 );
 
 interface AppShellChromeProps {
   currentRoute: AppRoute;
   onNavigate: (route: AppRoute) => void;
+  courses: CourseWorkspace[];
+  activeCourseId: string;
+  onSelectCourse: (id: string) => void;
+  onAddCourse: (name: string, code: string) => void;
   settings: AccessibilitySettings;
   onChangeSettings: (next: AccessibilitySettings) => void;
   onResetSettings: () => void;
@@ -65,14 +88,18 @@ interface AppShellChromeProps {
   onToggleForceOffline: (v: boolean) => void;
   ephemeralApiKey: string;
   onChangeEphemeralApiKey: (v: string) => void;
-  connectorUrl: string;
-  onChangeConnectorUrl: (v: string) => void;
-  onClearSession: () => void;
+  driveConfig: DriveConfig;
+  onChangeDriveConfig: (next: DriveConfig) => void;
+  onClearActiveCourse: () => void;
 }
 
 export const AppShellChrome: React.FC<AppShellChromeProps> = ({
   currentRoute,
   onNavigate,
+  courses,
+  activeCourseId,
+  onSelectCourse,
+  onAddCourse,
   settings,
   onChangeSettings,
   onResetSettings,
@@ -84,14 +111,19 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
   onToggleForceOffline,
   ephemeralApiKey,
   onChangeEphemeralApiKey,
-  connectorUrl,
-  onChangeConnectorUrl,
-  onClearSession,
+  driveConfig,
+  onChangeDriveConfig,
+  onClearActiveCourse,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [comfortOpen, setComfortOpen] = useState(false);
-  const [showEngine, setShowEngine] = useState(false);
+  const [showConnections, setShowConnections] = useState(false);
+  const [addingCourse, setAddingCourse] = useState(false);
+  const [newCourseCode, setNewCourseCode] = useState('');
+  const [newCourseName, setNewCourseName] = useState('');
   const comfortWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const activeCourse = courses.find((c) => c.id === activeCourseId) || courses[0];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -119,6 +151,17 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
     setDrawerOpen(false);
   };
 
+  const handleCreateCourse = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourseName.trim() && !newCourseCode.trim()) return;
+    const code = (newCourseCode.trim() || `COURSE ${courses.length + 1}`).toUpperCase();
+    const name = newCourseName.trim() || code;
+    onAddCourse(name, code);
+    setNewCourseCode('');
+    setNewCourseName('');
+    setAddingCourse(false);
+  };
+
   const isRelaxedLine = settings.lineHeight !== 'standard';
   const isWideLetters = settings.letterSpacing !== 'normal';
 
@@ -141,7 +184,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
               }}
               aria-expanded={drawerOpen}
               aria-controls="abi-slide-drawer"
-              aria-label="Open navigation menu"
+              aria-label="Open sliding navbar"
             >
               <Menu size={20} aria-hidden="true" />
             </button>
@@ -150,23 +193,52 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
               href="/"
               className="brand-link"
               onClick={(e) => handleLinkClick(e, '/')}
-              aria-label="Hey, ABI! Voice Home"
+              aria-label="Hey, ABI! Home"
             >
-              <AbiLogoSvg size={34} />
-              <span className="brand-wordmark">Hey, ABI!</span>
+              <AbiLogoWordmark height={34} />
             </a>
+
+            <button
+              type="button"
+              className="course-pill-trigger"
+              onClick={() => setDrawerOpen(true)}
+              title="Switch isolated course workspace"
+              aria-label={`Active course ${activeCourse?.code}. Tap to switch course.`}
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              <span>{activeCourse?.code}</span>
+            </button>
           </div>
 
           <div className="header-right" ref={comfortWrapRef}>
+            {/* One-Tap Quiet Mode Toggle */}
+            <button
+              type="button"
+              className={`icon-btn ${settings.quietMode ? 'active' : ''}`}
+              style={{ width: 40, height: 40 }}
+              onClick={() =>
+                onChangeSettings({ ...settings, quietMode: !settings.quietMode })
+              }
+              aria-pressed={settings.quietMode}
+              aria-label={settings.quietMode ? 'Quiet mode ON — tap to unmute' : 'Turn on Quiet mode'}
+              title={settings.quietMode ? 'Quiet Mode: ON' : 'Quiet Mode: OFF'}
+            >
+              {settings.quietMode ? (
+                <VolumeX size={17} aria-hidden="true" />
+              ) : (
+                <Volume2 size={17} aria-hidden="true" />
+              )}
+            </button>
+
             <button
               type="button"
               className={`comfort-trigger-btn ${comfortOpen || settings.calmReadingMode ? 'active' : ''}`}
               onClick={() => setComfortOpen((v) => !v)}
               aria-expanded={comfortOpen}
-              aria-label="Display Comfort settings"
+              aria-label="Display Comfort"
             >
               <Type size={15} aria-hidden="true" />
-              <span>Display Comfort</span>
+              <span>Display</span>
             </button>
 
             {comfortOpen && (
@@ -187,13 +259,12 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                   </button>
                 </div>
 
-                {/* Font Style Preset */}
                 <div className="form-field">
                   <label>Font Style</label>
-                  <div className="seg-control" style={{ width: '100%' }} role="group" aria-label="Font style preset">
+                  <div className="seg-control" style={{ width: '100%' }}>
                     {(
                       [
-                        { id: 'sans', label: 'Clean Sans' },
+                        { id: 'sans', label: 'Clean' },
                         { id: 'wide', label: 'Wide' },
                         { id: 'mono', label: 'Mono' },
                       ] as Array<{ id: FontPreset; label: string }>
@@ -204,7 +275,6 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                         style={{ flex: 1 }}
                         className={`seg-btn ${settings.fontPreset === f.id ? 'active' : ''}`}
                         onClick={() => onChangeSettings({ ...settings, fontPreset: f.id })}
-                        aria-pressed={settings.fontPreset === f.id}
                       >
                         {f.label}
                       </button>
@@ -212,10 +282,9 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                   </div>
                 </div>
 
-                {/* Font Size */}
                 <div className="form-field">
                   <label>Font Size</label>
-                  <div className="seg-control" style={{ width: '100%' }} role="group" aria-label="Font size">
+                  <div className="seg-control" style={{ width: '100%' }}>
                     {(
                       [
                         { id: 'small', label: 'Small' },
@@ -229,7 +298,6 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                         style={{ flex: 1 }}
                         className={`seg-btn ${settings.fontSize === s.id ? 'active' : ''}`}
                         onClick={() => onChangeSettings({ ...settings, fontSize: s.id })}
-                        aria-pressed={settings.fontSize === s.id}
                       >
                         {s.label}
                       </button>
@@ -237,7 +305,6 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                   </div>
                 </div>
 
-                {/* Line / Letter Spacing & Calm Reading Mode */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
@@ -310,7 +377,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
                   style={{ width: '100%' }}
                 >
                   <RotateCcw size={13} aria-hidden="true" />
-                  <span>Reset Defaults</span>
+                  <span>Reset</span>
                 </button>
               </div>
             )}
@@ -318,7 +385,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
         </div>
       </header>
 
-      {/* Smooth Backdrop Dismiss */}
+      {/* Backdrop */}
       <div
         className={`drawer-backdrop ${drawerOpen ? 'open' : ''}`}
         onClick={() => setDrawerOpen(false)}
@@ -329,78 +396,139 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
       <aside
         id="abi-slide-drawer"
         className={`slide-drawer ${drawerOpen ? 'open' : ''}`}
-        aria-label="Main navigation"
+        aria-label="Main navigation and course workspaces"
         aria-hidden={!drawerOpen}
       >
         <div className="drawer-top">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-            <AbiLogoSvg size={30} />
-            <strong style={{ fontSize: 16, color: '#1E293B' }}>Hey, ABI!</strong>
-          </div>
+          <AbiLogoWordmark height={30} />
           <button
             type="button"
             className="icon-btn"
             style={{ width: 34, height: 34 }}
             onClick={() => setDrawerOpen(false)}
-            aria-label="Close navigation menu"
+            aria-label="Close navigation"
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
-        <nav className="drawer-nav">
-          {NAV_ROUTES.map((item) => {
-            const active = currentRoute === item.path;
-            return (
-              <a
-                key={item.path}
-                href={item.path}
-                className={`drawer-nav-item ${active ? 'active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-                onClick={(e) => handleLinkClick(e, item.path)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-                <span className="drawer-nav-path">{item.path}</span>
-              </a>
-            );
-          })}
-        </nav>
+        {/* Isolated Course Workspaces Switcher */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#475569' }}>
+              Course Workspaces
+            </span>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ padding: '4px 8px', fontSize: 11.5 }}
+              onClick={() => setAddingCourse((v) => !v)}
+            >
+              <Plus size={12} aria-hidden="true" />
+              <span>Add</span>
+            </button>
+          </div>
 
-        {/* Quiet Engine & Session Controls */}
+          {addingCourse && (
+            <form onSubmit={handleCreateCourse} style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: 10, borderRadius: 11, background: '#F4F8F8', border: '1px solid #CCFBF1' }}>
+              <input
+                type="text"
+                className="form-input"
+                value={newCourseCode}
+                onChange={(e) => setNewCourseCode(e.target.value)}
+                placeholder="Code (e.g. BIO 101)"
+                aria-label="Course code"
+              />
+              <input
+                type="text"
+                className="form-input"
+                value={newCourseName}
+                onChange={(e) => setNewCourseName(e.target.value)}
+                placeholder="Course name"
+                aria-label="Course name"
+              />
+              <button type="submit" className="btn btn-primary btn-sm">
+                Create Workspace
+              </button>
+            </form>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {courses.map((course) => {
+              const selected = course.id === activeCourseId;
+              return (
+                <button
+                  key={course.id}
+                  type="button"
+                  className={`drawer-nav-item ${selected ? 'active' : ''}`}
+                  style={{ padding: '9px 12px' }}
+                  onClick={() => {
+                    onSelectCourse(course.id);
+                    setDrawerOpen(false);
+                  }}
+                >
+                  <FolderOpen size={15} aria-hidden="true" />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {course.code}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {course.name}
+                    </div>
+                  </div>
+                  {course.analysis && <span className="term-chip">{course.analysis.chunks.length}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Page Navigation */}
+        <div style={{ borderTop: '1px solid #CCFBF1', paddingTop: 12 }}>
+          <nav className="drawer-nav">
+            {NAV_ROUTES.map((item) => {
+              const active = currentRoute === item.path;
+              return (
+                <a
+                  key={item.path}
+                  href={item.path}
+                  className={`drawer-nav-item ${active ? 'active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={(e) => handleLinkClick(e, item.path)}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </a>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Engine, Drive & Non-Diagnostic Footer */}
         <div className="drawer-footer">
           <button
             type="button"
             className="btn btn-outline btn-sm"
             style={{ justifyContent: 'space-between', width: '100%' }}
-            onClick={() => setShowEngine((v) => !v)}
-            aria-expanded={showEngine}
+            onClick={() => setShowConnections((v) => !v)}
+            aria-expanded={showConnections}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <Cpu size={14} color="#0F766E" aria-hidden="true" />
-              <span>AI Engine</span>
+              <span>AI &amp; Sync</span>
             </span>
             <span className="term-chip">{engineLabel}</span>
           </button>
 
-          {showEngine && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 2px' }}>
-              <div style={{ fontSize: 12, color: '#475569' }}>
-                Backend: <strong>{serverReachable ? 'Connected' : 'Local'}</strong>
+          {showConnections && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 2px' }}>
+              <div style={{ fontSize: 11.5, color: '#475569' }}>
+                Backend: <strong>{serverReachable ? 'Live' : 'Local'}</strong>
                 {serverHasKey ? ` · ${serverModel}` : ' · Fallback Ready'}
               </div>
 
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                <span>Offline Demo Mode</span>
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                <span>Offline Fallback</span>
                 <button
                   type="button"
                   role="switch"
@@ -425,14 +553,16 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
               </div>
 
               <div className="form-field">
-                <label htmlFor="drawer-webhook">Sync Webhook URL</label>
+                <label htmlFor="drawer-webhook">Sync Webhook (Canvas / Notion / Drive)</label>
                 <input
                   id="drawer-webhook"
                   type="url"
                   className="form-input"
-                  value={connectorUrl}
-                  onChange={(e) => onChangeConnectorUrl(e.target.value)}
-                  placeholder="https://script.google.com/…"
+                  value={driveConfig.webhookUrl}
+                  onChange={(e) =>
+                    onChangeDriveConfig({ ...driveConfig, webhookUrl: e.target.value })
+                  }
+                  placeholder="https://…"
                 />
               </div>
             </div>
@@ -443,13 +573,17 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
             className="btn btn-outline btn-sm"
             style={{ width: '100%' }}
             onClick={() => {
-              onClearSession();
+              onClearActiveCourse();
               setDrawerOpen(false);
             }}
           >
             <Trash2 size={14} aria-hidden="true" />
-            <span>Clear Session</span>
+            <span>Clear Current Course</span>
           </button>
+
+          <div style={{ fontSize: 11, color: '#64748B', textAlign: 'center', lineHeight: 1.4 }}>
+            Learning support tool only &middot; Non-diagnostic
+          </div>
         </div>
       </aside>
     </>

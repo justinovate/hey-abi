@@ -1035,6 +1035,139 @@ a {
   gap: 10px;
 }
 
+/* Learning Curve Metrics & SVG Chart */
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .metric-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.metric-card {
+  padding: 13px 15px;
+  border-radius: 13px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--teal-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.metric-value {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--teal-primary);
+}
+
+.curve-chart-wrap {
+  padding: 12px 10px 4px;
+  border-radius: 14px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--teal-border);
+}
+
+.course-pill-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-teal-soft);
+  border: 1.5px solid var(--teal-border-strong);
+  color: var(--teal-hover);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.course-pill-trigger:hover {
+  background: var(--bg-teal-pill);
+  border-color: var(--teal-primary);
+}
+
+.two-stage-grid {
+  width: 100%;
+  max-width: 680px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.stage-box {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--teal-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-box-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.stage-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.task-pill-btn.selected-pill {
+  background: var(--teal-primary);
+  border-color: var(--teal-primary);
+  color: #ffffff;
+}
+
+.dual-coding-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+@media (max-width: 520px) {
+  .dual-coding-row {
+    flex-direction: column;
+  }
+}
+
+.speaking-card {
+  border-color: var(--teal-primary);
+  background: var(--bg-teal-soft);
+}
+
+.app-sync-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .app-sync-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Shared Controls */
 .btn {
   display: inline-flex;

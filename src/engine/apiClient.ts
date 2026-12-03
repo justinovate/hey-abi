@@ -191,3 +191,26 @@ export async function uploadFileToDriveFolder(params: {
     };
   }
 }
+
+export async function triggerConnectorWebhook(
+  webhookUrl: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetch('/api/connector-webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhookUrl, payload }),
+    });
+    const data = await res.json();
+    return {
+      ok: Boolean(data.ok),
+      message: data.ok ? 'Webhook sync succeeded.' : data.error || 'Webhook returned an error.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Unable to reach webhook.',
+    };
+  }
+}

@@ -1,13 +1,10 @@
-export type CommandId =
-  | 'read_aloud'
-  | 'open_study'
-  | 'open_schedule'
-  | 'export_pdf'
-  | 'export_pptx'
-  | 'export_docx';
+export type OperationalCommandId = 'wake_abi' | 'switch_course' | 'quiet_mode';
+export type TaskCommandId = 'make_quiz' | 'set_reminder' | 'read_aloud';
+export type CommandId = OperationalCommandId | TaskCommandId;
 
 export interface VoiceCommandConfig {
   id: CommandId;
+  stage: 'operational' | 'task';
   label: string;
   enabled: boolean;
   triggers: string[];
@@ -24,7 +21,10 @@ export interface AccessibilitySettings {
   lineHeight: LineHeightPreset;
   letterSpacing: LetterSpacingPreset;
   calmReadingMode: boolean;
+  quietMode: boolean;
 }
+
+export type ConceptVisualKind = 'flow' | 'cycle' | 'balance' | 'layers' | 'anchor';
 
 export interface StudyChunk {
   id: string;
@@ -33,6 +33,7 @@ export interface StudyChunk {
   keyTerms: string[];
   takeaway: string;
   estimatedMinutes: number;
+  visualKind?: ConceptVisualKind;
 }
 
 export interface SubtextItem {
@@ -50,6 +51,7 @@ export interface QuizQuestion {
   correctIndex: number;
   supportiveExplanation: string;
   gentleHint: string;
+  visualKind?: ConceptVisualKind;
 }
 
 export interface DeadlineItem {
@@ -101,6 +103,68 @@ export interface AttachedFile {
 
 export type AttachedImage = AttachedFile;
 
+export interface MicroActionStep {
+  id: string;
+  stepNumber: 1 | 2 | 3;
+  label: string;
+  minutes: number;
+  done: boolean;
+}
+
+export interface SpacedReviewMilestone {
+  id: string;
+  dayOffset: 1 | 3 | 7 | 14;
+  label: string;
+  nudge: string;
+  startIso: string;
+  endIso: string;
+  dateLabel: string;
+  completed: boolean;
+  recallScore?: number;
+}
+
+export interface CourseWorkspace {
+  id: string;
+  name: string;
+  code: string;
+  inputText: string;
+  attachedFile: AttachedFile | null;
+  analysis: AbiAnalysisResult | null;
+  understoodChunks: Record<string, boolean>;
+  quizSelections: Record<string, number>;
+  microSteps: MicroActionStep[];
+  milestones: SpacedReviewMilestone[];
+  syncLog: ConfirmedActionLog[];
+}
+
+export type SyncTargetApp = 'google-calendar' | 'canvas-lms' | 'notion' | 'apple-reminders';
+
+export interface DriveConfig {
+  folderName: string;
+  folderId: string;
+  accessToken: string;
+  webhookUrl: string;
+}
+
+export interface DriveFileEntry {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime: string;
+  webViewLink?: string | null;
+  mode: 'google-drive-api' | 'webhook' | 'local-mirror';
+}
+
+export type ExportFormat = 'pdf' | 'pptx' | 'docx';
+
+export interface ConfirmedActionLog {
+  id: string;
+  type: 'calendar' | 'canvas' | 'notion' | 'reminders' | 'drive' | 'export';
+  title: string;
+  timestamp: string;
+  method: string;
+}
+
 export type SpacedReviewStage =
   | 'Day 1 · Initial'
   | 'Day 3 · Reinforce'
@@ -112,7 +176,7 @@ export interface LearningSessionPoint {
   topic: string;
   dateIso: string;
   dateLabel: string;
-  recallScore: number; // 0-100
+  recallScore: number;
   stage: SpacedReviewStage;
   chunksCompleted: number;
 }
@@ -125,30 +189,4 @@ export interface ScheduledStudyItem {
   timeLabel: string;
   stage: SpacedReviewStage;
   notes: string;
-}
-
-export interface DriveFileEntry {
-  id: string;
-  name: string;
-  mimeType: string;
-  modifiedTime: string;
-  webViewLink?: string | null;
-  mode: 'google-drive-api' | 'webhook' | 'local-mirror';
-}
-
-export interface DriveConfig {
-  folderName: string;
-  folderId: string;
-  accessToken: string;
-  webhookUrl: string;
-}
-
-export type ExportFormat = 'pdf' | 'pptx' | 'docx';
-
-export interface ConfirmedActionLog {
-  id: string;
-  type: 'calendar' | 'drive' | 'export';
-  title: string;
-  timestamp: string;
-  method: string;
 }
