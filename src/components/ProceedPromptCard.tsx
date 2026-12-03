@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Mic, MicOff, PauseCircle, Sparkles } from 'lucide-react';
+import { ChevronRight, Mic, MicOff, PauseCircle, Sparkles, Volume2 } from 'lucide-react';
 
 interface ProceedPromptCardProps {
   headline: string;
@@ -7,6 +7,9 @@ interface ProceedPromptCardProps {
   nextLabel: string;
   onProceed: () => void;
   onPauseStay: () => void;
+  listenLabel?: string;
+  onListenNow?: () => void;
+  listenDisabled?: boolean;
   voiceListening?: boolean;
   onToggleVoiceReply?: () => void;
   showVoiceReply?: boolean;
@@ -19,6 +22,9 @@ export const ProceedPromptCard: React.FC<ProceedPromptCardProps> = ({
   nextLabel,
   onProceed,
   onPauseStay,
+  listenLabel,
+  onListenNow,
+  listenDisabled = false,
   voiceListening = false,
   onToggleVoiceReply,
   showVoiceReply = false,
@@ -30,12 +36,27 @@ export const ProceedPromptCard: React.FC<ProceedPromptCardProps> = ({
         <span>{headline}</span>
       </div>
 
-      <p style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#1E293B' }}>
-        {question}
-      </p>
+      {question && (
+        <p style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#1E293B' }}>
+          {question}
+        </p>
+      )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-        <button type="button" className="btn btn-primary" onClick={onProceed} style={{ flex: '1 1 180px' }}>
+        {listenLabel && onListenNow && (
+          <button
+            type="button"
+            className="btn btn-soft"
+            disabled={listenDisabled}
+            onClick={onListenNow}
+            style={{ flex: '1 1 150px' }}
+          >
+            <Volume2 size={16} aria-hidden="true" />
+            <span>{listenLabel}</span>
+          </button>
+        )}
+
+        <button type="button" className="btn btn-primary" onClick={onProceed} style={{ flex: '1 1 170px' }}>
           <span>{nextLabel}</span>
           <ChevronRight size={17} aria-hidden="true" />
         </button>
@@ -51,8 +72,8 @@ export const ProceedPromptCard: React.FC<ProceedPromptCardProps> = ({
             className={`icon-btn ${voiceListening ? 'active' : ''}`}
             onClick={onToggleVoiceReply}
             aria-pressed={voiceListening}
-            aria-label={voiceListening ? 'Listening for Yes proceed or Stay here' : 'Reply by voice'}
-            title='Say "Yes, proceed", "Next", or "Stay here"'
+            aria-label={voiceListening ? 'Listening for voice reply' : 'Reply by voice'}
+            title='Say "Listen now", "Yes, proceed", or "Stay here"'
           >
             {voiceListening ? <MicOff size={17} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </button>
@@ -60,8 +81,8 @@ export const ProceedPromptCard: React.FC<ProceedPromptCardProps> = ({
       </div>
 
       <div style={{ fontSize: 12, color: '#475569' }}>
-        Say <strong>&ldquo;Yes, proceed&rdquo;</strong>, <strong>&ldquo;Next&rdquo;</strong>, or{' '}
-        <strong>&ldquo;Stay here&rdquo;</strong> — or tap a button above.
+        Say {listenLabel ? <><strong>&ldquo;Listen now&rdquo;</strong>, </> : null}
+        <strong>&ldquo;Yes, proceed&rdquo;</strong>, or <strong>&ldquo;Stay here&rdquo;</strong> — or tap a button.
       </div>
     </div>
   );

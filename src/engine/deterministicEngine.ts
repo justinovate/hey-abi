@@ -208,18 +208,327 @@ function extractKeyTerms(text: string, limit = 3): string[] {
   return unique.length > 0 ? unique : ['Core Idea', 'Key Detail'];
 }
 
-function simplifySentence(sentence: string): string {
-  return sentence
+function cleanBodyText(text: string): string {
+  return text
     .replace(/\s+/g, ' ')
-    .replace(/—/g, ' - ')
-    .replace(/\butilize\b/gi, 'use')
-    .replace(/\bconversely\b/gi, 'On the other hand')
-    .replace(/\bconsequently\b/gi, 'Because of this')
-    .replace(/\bpredominantly\b/gi, 'mostly')
-    .replace(/\bsignificantly\b/gi, 'greatly')
-    .replace(/\bmanipulates\b/gi, 'works with')
-    .replace(/\bextraneous\b/gi, 'extra, distracting')
+    .replace(/\s+([.,;:!?])/g, '$1')
     .trim();
+}
+
+function cleanDocumentTitle(rawHeader: string): string {
+  let t = rawHeader
+    .replace(/^\s*#{1,3}\s*/, '')
+    .replace(/^Hey,?\s*ABI!?\s*[-–—:|]\s*/i, '')
+    .replace(/^(?:Sample\s+)?(?:Study|Lecture|Course|Class|Reading)\s+Notes\s*[-–—:|]\s*/i, '')
+    .replace(/^Module\s+\d+\s*(?:Briefing)?\s*[-–—:|]\s*/i, '')
+    .trim();
+  if (!t) t = rawHeader.replace(/^\s*#{1,3}\s*/, '').trim();
+  return t;
+}
+
+const SELF_CHECK_HEADING_REGEX =
+  /^(?:#{1,3}\s*|\d+[.)]\s*)?(?:Quick\s+Self-?Check\b|Self-?Check\s+(?:Prompts|Questions|Review)|Quiz\s+(?:Generation|Prompts|Questions|Check)|Review\s+Questions|Practice\s+Quiz|Answer\s+Key|Check\s+Your\s+Understanding)/i;
+
+interface ParsedDocument {
+  title: string;
+  sections: Array<{ heading: string; body: string }>;
+  selfCheckRaw: string;
+}
+
+function parseStructuredDocument(rawText: string, fileName?: string): ParsedDocument {
+  const normalized = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+
+  // Split out any "Quick Self-Check Prompts..." / Quiz / Answer Key block first
+  const rawLines = normalized.split('\n');
+  let quizStartLine = -1;
+  for (let i = 0; i < rawLines.length; i += 1) {
+    if (SELF_CHECK_HEADING_REGEX.test(rawLines[i].trim())) {
+      quizStartLine = i;
+      break;
+    }
+  }
+
+  let studyLines = quizStartLine >= 0 ? rawLines.slice(0, quizStartLine) : [...rawLines];
+  let selfCheckRaw = quizStartLine >= 0 ? rawLines.slice(quizStartLine + 1).join('\n').trim() : '';
+
+  // Also catch inline "Quick Self-Check Prompts for Quiz Generation" if glued onto a line
+  if (quizStartLine === -1) {
+    const joined = studyLines.join('\n');
+    const inlineMatch = joined.match(
+      /(Quick\s+Self-?Check\s+Prompts(?:\s+for\s+Quiz\s+Generation)?|Self-?Check\s+Questions|Answer\s+Key)\s*[:\-–—]?\s*([\s\S]*)$/i
+    );
+    if (inlineMatch && typeof inlineMatch.index === 'number') {
+      studyLines = joined.slice(0, inlineMatch.index).trim().split('\n');
+      selfCheckRaw = inlineMatch[2].trim();
+    }
+  }
+
+  // Extract & strip top document header line (e.g. "Hey, ABI! - Sample Study Notes: ...")
+  let extractedTitle = '';
+  while (studyLines.length > 0 && !studyLines[0].trim()) {
+    studyLines.shift();
+  }
+
+  if (studyLines.length > 0) {
+    const first = studyLines[0].trim();
+    const isTopDocHeader =
+      first.length <= 140 &&
+      (/^Hey,?\s*ABI!/i.test(first) ||
+        /^(?:Sample\s+)?(?:Study|Lecture|Course|Class)\s+Notes\b/i.test(first) ||
+        /^#\s+/.test(first) ||
+        (studyLines.length > 1 &&
+          !/^\d+[.)]\s+/.test(first) &&
+          first.length <= 100 &&
+          !/[.!?]$/.test(first) &&
+          /^\s*(?:\d+[.)]\s+|#{1,3}\s+)/.test(studyLines.slice(1).find((l) => l.trim()) || '')));
+
+    if (isTopDocHeader) {
+      extractedTitle = cleanDocumentTitle(first);
+      studyLines.shift();
+    } else if (/^Hey,?\s*ABI!\s*[-–—:]\s*[^.!?\n]+/i.test(first)) {
+      // Handle rare case where PDF glued top header onto "1. Heading" or sentence 1 without newline
+      const gluedBeforeNum = first.match(
+        /^(Hey,?\s*ABI!\s*[-–—:]\s*(?:Sample\s+Study\s+Notes\s*:\s*)?.+?)(?=\s+1[.)]\s+[A-Z])/
+      );
+      const gluedBeforeSentence = first.match(
+        /^(Hey,?\s*ABI!\s*[-–—:]\s*(?:Sample\s+Study\s+Notes\s*:\s*)?[A-Z][A-Za-z0-9,&\s-]+?)(?=\s+[A-Z][a-z]+\s+[a-z]+)/
+      );
+      const glued = gluedBeforeNum || gluedBeforeSentence;
+      if (glued) {
+        extractedTitle = cleanDocumentTitle(glued[1]);
+        studyLines[0] = first.slice(glued[1].length).trim();
+      }
+    }
+  }
+
+  // If an entire document collapsed into 1 line containing "1. ... 2. ... 3. ...", restore section line breaks
+  if (studyLines.filter((l) => l.trim()).length === 1) {
+    const single = studyLines.join(' ').trim();
+    if (/(?:^|\s)1[.)]\s+[A-Z]/.test(single) && /\s2[.)]\s+[A-Z]/.test(single)) {
+      studyLines = single
+        .replace(/\s+(?=\d+[.)]\s+[A-Z])/g, '\n')
+        .split('\n');
+    }
+  }
+
+  const cleanLines = studyLines.map((l) => l.trim());
+
+  // Pass 1: Strict split by real Markdown (#/##/###) or Numbered (1. / 2. / 3.) headings
+  const sections: Array<{ heading: string; bodyLines: string[] }> = [];
+  let current: { heading: string; bodyLines: string[] } | null = null;
+
+  const isMarkdownHeading = (line: string): string | null => {
+    const m = line.match(/^#{1,3}\s+(?:\d+[.)]\s*)?(.+)$/);
+    return m ? m[1].trim() : null;
+  };
+
+  const isNumberedHeading = (line: string): { heading: string; inlineBody?: string } | null => {
+    const m = line.match(/^\d+[.)]\s+(.+)$/);
+    if (!m) return null;
+    const rest = m[1].trim();
+    // Case A: "1. Cognitive Load Theory: Working memory holds..."
+    const colonIdx = rest.indexOf(':');
+    if (colonIdx > 2 && colonIdx <= 68 && rest.length > colonIdx + 24) {
+      const h = rest.slice(0, colonIdx).trim();
+      const b = rest.slice(colonIdx + 1).trim();
+      if (!/[.!?]/.test(h)) return { heading: h, inlineBody: b };
+    }
+    // Case B: Standalone heading line "1. Cognitive Load Theory"
+    if (rest.length <= 95 && !/[.!?]$/.test(rest)) {
+      return { heading: rest };
+    }
+    return null;
+  };
+
+  const isStandaloneTitleLine = (line: string, nextNonEmpty: string | undefined): boolean => {
+    if (!line || !nextNonEmpty) return false;
+    if (line.length < 4 || line.length > 76) return false;
+    if (/[.!?]$/.test(line)) return false;
+    if (/^[-•*]\s/.test(line)) return false;
+    if (nextNonEmpty.length < 28) return false;
+    // Must start uppercase and look like a heading (mostly short title words)
+    return /^[A-Z]/.test(line) && line.split(/\s+/).length <= 10;
+  };
+
+  for (let i = 0; i < cleanLines.length; i += 1) {
+    const line = cleanLines[i];
+    if (!line) continue;
+
+    const mdH = isMarkdownHeading(line);
+    if (mdH) {
+      current = { heading: mdH, bodyLines: [] };
+      sections.push(current);
+      continue;
+    }
+
+    const numH = isNumberedHeading(line);
+    if (numH) {
+      current = { heading: numH.heading, bodyLines: numH.inlineBody ? [numH.inlineBody] : [] };
+      sections.push(current);
+      continue;
+    }
+
+    const nextNonEmpty = cleanLines.slice(i + 1).find(Boolean);
+    if (sections.length > 0 && isStandaloneTitleLine(line, nextNonEmpty)) {
+      current = { heading: line.replace(/:$/, '').trim(), bodyLines: [] };
+      sections.push(current);
+      continue;
+    }
+
+    if (!current) {
+      // First line before any heading
+      if (isStandaloneTitleLine(line, nextNonEmpty)) {
+        current = { heading: line.replace(/:$/, '').trim(), bodyLines: [] };
+        sections.push(current);
+        continue;
+      }
+      current = { heading: extractedTitle || 'Core Concept', bodyLines: [] };
+      sections.push(current);
+    }
+    current.bodyLines.push(line);
+  }
+
+  const validSections = sections
+    .map((s) => ({
+      heading: s.heading.trim(),
+      body: cleanBodyText(s.bodyLines.join(' ')),
+    }))
+    .filter((s) => s.body.length > 0);
+
+  // Fallback when text had no explicit headings: split strictly by whole paragraphs (never mid-sentence)
+  let finalSections = validSections;
+  if (finalSections.length <= 1) {
+    const fullBody = cleanLines.join('\n').trim();
+    const paragraphs = fullBody
+      .split(/\n{2,}/)
+      .map((p) => cleanBodyText(p))
+      .filter((p) => p.length >= 16);
+
+    if (paragraphs.length >= 2) {
+      finalSections = paragraphs.map((p, idx) => {
+        const terms = extractKeyTerms(p, 2);
+        return {
+          heading: terms.length > 0 ? terms.join(' & ') : `Section ${idx + 1}`,
+          body: p,
+        };
+      });
+    } else if (finalSections.length === 0 && fullBody) {
+      finalSections = [
+        {
+          heading: extractedTitle || 'Study Overview',
+          body: cleanBodyText(fullBody),
+        },
+      ];
+    }
+  }
+
+  if (!extractedTitle) {
+    if (fileName) {
+      extractedTitle = fileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]+/g, ' ')
+        .replace(/\bHey\s+ABI\b/gi, '')
+        .replace(/\bv\d+\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    if (!extractedTitle || extractedTitle.length < 4) {
+      extractedTitle = finalSections[0]?.heading || 'Study Notes';
+    }
+  }
+
+  return {
+    title: extractedTitle,
+    sections: finalSections,
+    selfCheckRaw,
+  };
+}
+
+function parseSelfCheckQuiz(
+  selfCheckRaw: string,
+  sections: Array<{ heading: string; body: string }>
+): QuizQuestion[] {
+  if (!selfCheckRaw.trim()) return [];
+
+  const lines = selfCheckRaw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const qaPairs: Array<{ q: string; a: string }> = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    // Pattern 1: "1. What is ...? (Answer: ...)" or "Q: ... Answer: ..."
+    const inlineQA = line.match(
+      /^(?:[-•*]|\d+[.)]|Q\d*[:.)])?\s*(.+?\?)\s*(?:\(?\s*(?:Answer|Ans)\s*[:\-–—]\s*(.+?)\)?)?$/i
+    );
+    if (inlineQA) {
+      const question = inlineQA[1].trim();
+      let answer = inlineQA[2]?.trim() || '';
+      if (!answer && i + 1 < lines.length && /^(?:Answer|Ans)\s*[:\-–—]/i.test(lines[i + 1])) {
+        answer = lines[i + 1].replace(/^(?:Answer|Ans)\s*[:\-–—]\s*/i, '').trim();
+        i += 1;
+      }
+      // Stitch any wrapped continuation lines belonging to this answer
+      while (
+        answer &&
+        i + 1 < lines.length &&
+        !/^(?:[-•*]|\d+[.)]|Q\d*[:.)])\s*/i.test(lines[i + 1]) &&
+        !/\?/.test(lines[i + 1])
+      ) {
+        answer = `${answer} ${lines[i + 1]}`.replace(/\)\s*$/, '').trim();
+        i += 1;
+      }
+      if (question.length >= 10) {
+        qaPairs.push({ q: question, a: answer });
+      }
+    }
+  }
+
+  if (qaPairs.length === 0) return [];
+
+  return qaPairs.slice(0, 4).map((pair, idx) => {
+    const matchedSection =
+      sections.find((s) =>
+        pair.q
+          .toLowerCase()
+          .split(/\W+/)
+          .filter((w) => w.length > 4)
+          .some((w) => s.heading.toLowerCase().includes(w) || s.body.toLowerCase().includes(w))
+      ) || sections[idx % Math.max(1, sections.length)];
+
+    const correctAnswer =
+      pair.a ||
+      (matchedSection
+        ? matchedSection.body.split(/(?<=[.!?])\s+/)[0]
+        : 'Review the key concept from this section.');
+
+    const otherSections = sections.filter((s) => s !== matchedSection);
+    const distractor1 = otherSections[0]
+      ? `It only applies to ${otherSections[0].heading.toLowerCase()} without connecting to this concept.`
+      : 'Relying on passive cramming at the last minute instead of structured review.';
+    const distractor2 = otherSections[1]
+      ? `It replaces ${otherSections[1].heading.toLowerCase()} with unformatted walls of text.`
+      : 'Skipping active recall and reading dense pages without breaks.';
+
+    return {
+      id: `q-sc-${idx + 1}`,
+      question: pair.q,
+      options: [correctAnswer, distractor1, distractor2],
+      correctIndex: 0,
+      supportiveExplanation: matchedSection
+        ? `Spot on! That connects directly to "${matchedSection.heading}".`
+        : 'Awesome recall! You connected that concept cleanly.',
+      gentleHint: matchedSection
+        ? `Check card "${matchedSection.heading}" for a helpful clue.`
+        : 'Look back at the main idea in your study cards and try again.',
+    };
+  });
 }
 
 function pad2(n: number): string {
@@ -352,7 +661,7 @@ function extractDeadlines(text: string, baseDate: Date): DeadlineItem[] {
       isoStart: toLocalIso(startDate),
       isoEnd: toLocalIso(dueDate),
       priority,
-      deliverable: simplifySentence(clause).slice(0, 145) + (clause.length > 145 ? '…' : ''),
+      deliverable: cleanBodyText(clause).slice(0, 145) + (clause.length > 145 ? '…' : ''),
     });
   });
 
@@ -631,76 +940,28 @@ export function runDeterministicAnalysis(
   const effectiveText =
     cleanText ||
     (attachedImage
-      ? `Uploaded study file: ${attachedImage.name}. Review the attached ${attachedImage.kind === 'pdf' ? 'PDF document' : 'slide or note image'} in calm 15-minute blocks, write 3 key ideas in your own words, and schedule a quick recall check tomorrow at 5:00 PM.`
-      : 'Paste your lecture notes or upload a file to split it into calm, bite-sized study cards.');
+      ? `Uploaded study file: ${attachedImage.name}. Review the attached ${attachedImage.kind === 'pdf' ? 'PDF document' : 'study file'} in calm 15-minute blocks, write 3 key ideas in your own words, and schedule a quick recall check.`
+      : 'Upload a study file or paste notes to split them into calm, bite-sized study cards.');
 
   const detectedLanguage = detectLanguage(effectiveText);
-  const sentences = splitIntoSentences(effectiveText);
+  const parsed = parseStructuredDocument(effectiveText, attachedImage?.name);
 
-  // Determine a clear title
-  let title = 'Guided Study Breakdown';
-  if (/cognitive\s+load|working\s+memory/i.test(effectiveText)) {
-    title = 'Cognitive Load & Working Memory Guide';
-  } else if (/neuroplasticity|synaptic\s+pruning/i.test(effectiveText)) {
-    title = 'Neuroplasticity & Lab Briefing Guide';
-  } else {
-    const topTerms = extractKeyTerms(effectiveText, 2);
-    title = `${topTerms.join(' & ')} Study Guide`;
-  }
-
-  // Group sentences into 3-5 bite-sized chunks (1-2 sentences each)
-  const chunks: StudyChunk[] = [];
-  const step = sentences.length > 8 ? 2 : sentences.length > 4 ? 2 : 1;
-  for (let i = 0; i < sentences.length && chunks.length < 5; i += step) {
-    const group = sentences.slice(i, i + step);
-    const combined = group.map(simplifySentence).join(' ');
-    const terms = extractKeyTerms(combined, 3);
-
-    let chunkTitle = `Part ${chunks.length + 1}: ${terms[0] || 'Key Point'}`;
-    if (/working\s+memory|cognitive\s+load/i.test(combined)) {
-      chunkTitle = 'How Working Memory Handles Load';
-    } else if (/chunking|dual\s+coding|spaced\s+retrieval/i.test(combined)) {
-      chunkTitle = 'Brain-Friendly Study Strategies';
-    } else if (/reflection\s+paper|ballpark|messenger|mini-quiz/i.test(combined)) {
-      chunkTitle = 'Upcoming Tasks & Check-Ins';
-    } else if (/neuroplasticity|long-term\s+potentiation|ltp/i.test(combined)) {
-      chunkTitle = 'How Brain Pathways Strengthen (LTP)';
-    } else if (/synaptic\s+pruning|sleep\s+consolidation/i.test(combined)) {
-      chunkTitle = 'Synaptic Pruning & Deep Sleep';
-    } else if (/lab|abstracts|concept\s+map|slides/i.test(combined)) {
-      chunkTitle = 'Lab Prep & Submission Rules';
-    } else if (i === 0 && /reminder|cram|hit\s+the\s+ground/i.test(combined)) {
-      chunkTitle = 'Heads-Up: Start Early & Pace Yourself';
-    }
-
-    const firstSentence = group[0] ? simplifySentence(group[0]) : combined;
+  const chunks: StudyChunk[] = parsed.sections.map((sec, idx) => {
+    const terms = extractKeyTerms(`${sec.heading} ${sec.body}`, 3);
+    const firstSentence = sec.body.split(/(?<=[.!?])\s+/)[0] || sec.body;
     const takeaway =
-      firstSentence.length <= 125
-        ? firstSentence
-        : `${firstSentence.slice(0, 122).trim()}…`;
-
-    chunks.push({
-      id: `chunk-${chunks.length + 1}`,
-      title: chunkTitle,
-      summary: combined,
+      firstSentence.length <= 130 ? firstSentence : `${firstSentence.slice(0, 127).trim()}…`;
+    return {
+      id: `chunk-${idx + 1}`,
+      title: sec.heading,
+      summary: sec.body,
       keyTerms: terms,
       takeaway,
-      estimatedMinutes: Math.max(2, Math.min(4, Math.ceil(combined.split(/\s+/).length / 32))),
-    });
-  }
+      estimatedMinutes: Math.max(1, Math.min(4, Math.ceil(sec.body.split(/\s+/).length / 45))),
+    };
+  });
 
-  if (chunks.length === 0) {
-    chunks.push({
-      id: 'chunk-1',
-      title: 'Core Study Point',
-      summary: simplifySentence(effectiveText),
-      keyTerms: extractKeyTerms(effectiveText, 2),
-      takeaway: simplifySentence(effectiveText).slice(0, 120),
-      estimatedMinutes: 2,
-    });
-  }
-
-  // Decode idioms, Taglish nuances, and implicit expectations
+  // Decode idioms, Taglish nuances, and implicit expectations (kept for study guide / subtext)
   const subtextItems: SubtextItem[] = [];
   for (const rule of SUBTEXT_RULES) {
     if (rule.pattern.test(effectiveText)) {
@@ -714,28 +975,25 @@ export function runDeterministicAnalysis(
     }
   }
 
-  if (subtextItems.length === 0) {
-    subtextItems.push({
-      id: 'sub-1',
-      originalPhrase: 'Plain-language check complete',
-      category: 'Implicit Expectation',
-      plainMeaning: 'No tricky idioms or hidden academic slang were detected in this text — the wording is fairly direct.',
-      suggestedAction: 'Focus directly on the numbered study chunks and checklist items.',
-    });
-  }
-
   const deadlines = extractDeadlines(effectiveText, baseDate);
   const studySprints = buildStudySprints(chunks, deadlines, baseDate);
-  const quiz = buildQuiz(effectiveText, chunks, deadlines);
 
-  const visualNoteInsight = attachedImage
-    ? `Attached image "${attachedImage.name}" (${attachedImage.sizeKb} KB) loaded for visual reference. Connect GEMINI_API_KEY in Engine Settings to run full Gemini 4 Hydrogen OCR & diagram understanding.`
-    : undefined;
+  // Route self-check prompts strictly to Quiz view when present in uploaded document
+  const parsedQuiz = parseSelfCheckQuiz(parsed.selfCheckRaw, parsed.sections);
+  const quiz =
+    parsedQuiz.length > 0 ? parsedQuiz : buildQuiz(effectiveText, chunks, deadlines);
 
-  const summary = `Organized into ${chunks.length} calm reading card${chunks.length === 1 ? '' : 's'}, ${subtextItems.length} plain-language cue${subtextItems.length === 1 ? '' : 's'}, ${deadlines.length} deadline${deadlines.length === 1 ? '' : 's'}, and a low-anxiety 3-question check.`;
+  const visualNoteInsight =
+    attachedImage && !cleanText
+      ? `Uploaded "${attachedImage.name}" ready for review.`
+      : undefined;
+
+  const summary =
+    chunks[0]?.takeaway ||
+    `Clean study breakdown for ${parsed.title}.`;
 
   const studyGuideMarkdown = buildStudyGuideMarkdown(
-    title,
+    parsed.title,
     summary,
     chunks,
     subtextItems,
@@ -748,7 +1006,7 @@ export function runDeterministicAnalysis(
     mode: 'deterministic',
     model: 'Deterministic Local Parser (Offline-Ready)',
     generatedAt: new Date().toISOString(),
-    title,
+    title: parsed.title,
     summary,
     detectedLanguage,
     chunks,

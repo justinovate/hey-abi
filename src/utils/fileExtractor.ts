@@ -117,21 +117,161 @@ async function extractPptxText(buffer: ArrayBuffer): Promise<string> {
     .join('\n\n');
 }
 
-function extractBasicPdfText(buffer: ArrayBuffer): string {
+function decodePdfLiteralString(raw: string): string {
+  return raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\n')
+    .replace(/\\t/g, ' ')
+    .replace(/\\\(/g, '(')
+    .replace(/\\\)/g, ')')
+    .replace(/\\\\/g, '\\')
+    .replace(/\\(\d{3})/g, (_m, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function extractTextLinesFromPdfContent(content: string): string[] {
+  const lines: string[] = [];
+  const btBlocks = content.match(/BT[\s\S]*?ET/g) || [content];
+
+  for (const block of btBlocks) {
+    // Split on text positioning / newline operators so headings stay on their own lines
+    const segments = block.split(/(?:\bT\*|\bTd\b|\bTD\b|\bTm\b|\b'\b)/);
+    for (const seg of segments) {
+      let lineBuf = '';
+
+      // Match TJ arrays: [(Hello) -20 ( World)] TJ
+      const tjArrayRegex = /\[([\s\S]*?)\]\s*TJ/g;
+      let mArr: RegExpExecArray | null;
+      while ((mArr = tjArrayRegex.exec(seg)) !== null) {
+        const inner = mArr[1];
+        const parts = inner.match(/\((?:\\.|[^()\\])*\)/g) || [];
+        for (const p of parts) {
+          lineBuf += decodePdfLiteralString(p.slice(1, -1));
+        }
+      }
+
+      // Match simple Tj strings: (Hello World) Tj
+      const tjSimpleRegex = /\(((?:\\.|[^()\\])*)\)\s*Tj/g;
+      let mSimple: RegExpExecArray | null;
+      while ((mSimple = tjSimpleRegex.exec(seg)) !== null) {
+        lineBuf += decodePdfLiteralString(mSimple[1]);
+      }
+
+      const cleaned = lineBuf.replace(/\s+/g, ' ').trim();
+      if (cleaned && /[A-Za-z0-9]/.test(cleaned)) {
+        lines.push(cleaned);
+      }
+    }
+  }
+  return lines;
+}
+
+/** Extracts line-preserving text from both uncompressed and FlateDecode PDF streams */
+async function extractPdfText(buffer: ArrayBuffer): Promise<string> {
   try {
-    const raw = new TextDecoder('latin1').decode(new Uint8Array(buffer));
-    const matches = raw.match(/\(([^()\\]{4,180})\)\s*Tj/g) || [];
-    const lines = matches
-      .map((m) =>
-        m
-          .replace(/\)\s*Tj$/, '')
-          .replace(/^\(/, '')
-          .replace(/\\([()\\])/g, '$1')
-          .trim()
-      )
-      .filter((s) => /[a-zA-Z]{2,}/.test(s));
-    const joined = lines.join(' ').replace(/\s+/g, ' ').trim();
-    return joined.length >= 20 ? joined : '';
+    const bytes = new Uint8Array(buffer);
+    const latin = new TextDecoder('latin1').decode(bytes);
+    const collectedLines: string[] = [];
+
+    // 1. Check uncompressed BT..ET blocks directly
+    collectedLines.push(...extractTextLinesFromPdfContent(latin));
+
+    // 2. Also inflate FlateDecode streams when DecompressionStream is available
+    if (typeof DecompressionStream !== 'undefined') {
+      const streamRegex = /stream\r?\n/g;
+      let match: RegExpExecArray | null;
+      while ((match = streamRegex.exec(latin)) !== null) {
+        const startIdx = match.index + match[0].length;
+        const endIdx = latin.indexOf('endstream', startIdx);
+        if (endIdx === -1) break;
+
+        // Check dictionary just before "stream" for FlateDecode
+        const headerSlice = latin.slice(Math.max(0, match.index - 220), match.index);
+        if (!/\/FlateDecode/i.test(headerSlice)) continue;
+
+        // Strip the PDF spec newline delimiter immediately preceding "endstream"
+        let sliceEnd = endIdx;
+        if (sliceEnd > startIdx && bytes[sliceEnd - 1] === 0x0a) {
+          sliceEnd -= 1;
+          if (sliceEnd > startIdx && bytes[sliceEnd - 1] === 0x0d) {
+            sliceEnd -= 1;
+          }
+        } else if (sliceEnd > startIdx && bytes[sliceEnd - 1] === 0x0d) {
+          sliceEnd -= 1;
+        }
+
+        const candidates = [bytes.subarray(startIdx, sliceEnd)];
+        if (sliceEnd !== endIdx) {
+          candidates.push(bytes.subarray(startIdx, endIdx));
+        }
+
+        for (const compressed of candidates) {
+          try {
+            const ds = new DecompressionStream('deflate');
+            const inflatedBuf = await new Response(
+              new Blob([compressed]).stream().pipeThrough(ds)
+            ).arrayBuffer();
+            const inflatedStr = new TextDecoder('latin1').decode(new Uint8Array(inflatedBuf));
+            if (
+              inflatedStr.includes('BT') &&
+              (inflatedStr.includes('Tj') || inflatedStr.includes('TJ'))
+            ) {
+              collectedLines.push(...extractTextLinesFromPdfContent(inflatedStr));
+            }
+            break;
+          } catch {
+            // Try fallback slice or skip non-text / image streams quietly
+          }
+        }
+      }
+    }
+
+    // Deduplicate consecutive identical lines and stitch wrapped paragraph lines gently
+    const uniqueLines: string[] = [];
+    for (const ln of collectedLines) {
+      if (uniqueLines[uniqueLines.length - 1] !== ln) {
+        uniqueLines.push(ln);
+      }
+    }
+
+    const isStandaloneHeadingLine = (ln: string): boolean => {
+      if (
+        /^(quick\s+self-?check|self-?check|quiz\s+prompts|review\s+questions|answer\s+key|hey,?\s*abi)/i.test(
+          ln
+        )
+      ) {
+        return true;
+      }
+      if (/^\s*#{1,3}\s+\S/.test(ln)) return true;
+      // Numbered heading: short and NOT a question/answer sentence
+      if (
+        /^\s*\d+[.)]\s+\S/.test(ln) &&
+        ln.length <= 90 &&
+        !/[?]\s*(?:Answer|Ans)?/i.test(ln) &&
+        !/\b(?:Answer|Ans)\s*:/i.test(ln)
+      ) {
+        return true;
+      }
+      if (/^[A-Z][A-Za-z0-9\s,&:/()-]{3,75}$/.test(ln) && !/[.!?]$/.test(ln)) {
+        return true;
+      }
+      return false;
+    };
+
+    // Merge mid-sentence line wraps while strictly preserving headings & numbered items
+    const merged: string[] = [];
+    for (const line of uniqueLines) {
+      const startsNewItem =
+        isStandaloneHeadingLine(line) || /^\s*(?:\d+[.)]|Q\d*[:.)]|[-•*])\s+\S/.test(line);
+      const prev = merged[merged.length - 1];
+      if (!prev || startsNewItem || isStandaloneHeadingLine(prev)) {
+        merged.push(line);
+      } else {
+        merged[merged.length - 1] = `${prev} ${line}`;
+      }
+    }
+
+    const finalStr = merged.join('\n').trim();
+    return finalStr.length >= 20 ? finalStr : '';
   } catch {
     return '';
   }
@@ -230,7 +370,7 @@ export async function processUploadedFile(file: File): Promise<AttachedFile> {
       mimeType: 'application/pdf',
       kind: 'pdf',
       base64: arrayBufferToBase64(buf),
-      extractedText: extractBasicPdfText(buf),
+      extractedText: await extractPdfText(buf),
       sizeKb,
     };
   }

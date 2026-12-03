@@ -18,12 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { AccessibilitySettings, AttachedFile, CourseWorkspace } from '../types/abi';
-import { ConceptVisualSvg, pickVisualKind } from '../components/ConceptVisualSvg';
 import { ProceedPromptCard } from '../components/ProceedPromptCard';
 import { processUploadedFile } from '../utils/fileExtractor';
 import { isProceedIntent, isStayIntent, useVoiceRecognition } from '../hooks/useSpeech';
 
-const COURSE_UPLOAD_ACCEPT = '.pdf,.txt,.md';
+const COURSE_UPLOAD_ACCEPT = '.pdf,.docx,.pptx,.txt,.md';
 
 interface CourseStudyPageProps {
   course: CourseWorkspace;
@@ -45,7 +44,7 @@ interface CourseStudyPageProps {
     togglePause: () => void;
     stop: () => void;
   };
-  onSpeakSummary: () => void;
+  onSpeakAll: () => void;
   onSpeakCard: (id: string, text: string) => void;
   proceedNotice: string | null;
   onProceedToQuiz: () => void;
@@ -65,7 +64,7 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
   onToggleChunkDone,
   onToggleMicroStep,
   tts,
-  onSpeakSummary,
+  onSpeakAll,
   onSpeakCard,
   proceedNotice,
   onProceedToQuiz,
@@ -77,8 +76,13 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const replyVoice = useVoiceRecognition((spoken) => {
-    if (isProceedIntent(spoken)) onProceedToQuiz();
-    else if (isStayIntent(spoken)) onDismissProceed();
+    if (/\b(listen|read\s*aloud|play|speak)\b/i.test(spoken)) {
+      onSpeakAll();
+    } else if (isProceedIntent(spoken)) {
+      onProceedToQuiz();
+    } else if (isStayIntent(spoken)) {
+      onDismissProceed();
+    }
   });
 
   const handleIncoming = async (file: File | undefined) => {
@@ -120,10 +124,10 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
           void handleIncoming(f);
         }}
         style={{ display: 'none' }}
-        aria-label="Upload PDF, TXT, or MD study file"
+        aria-label="Upload PDF, DOCX, PPTX, TXT, or MD study file"
       />
 
-      {/* Clean Isolated Course Action Strip */}
+      {/* Clean Course Action Strip */}
       <div className="comfort-strip" role="toolbar" aria-label="Course workspace actions">
         <div className="comfort-group">
           {settings.calmReadingMode ? (
@@ -144,7 +148,7 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
                 disabled={isBusy || readingFile}
               >
                 {readingFile ? <Loader2 size={14} aria-hidden="true" /> : <FileUp size={14} aria-hidden="true" />}
-                <span>{readingFile ? 'Reading…' : 'Upload .pdf / .txt / .md'}</span>
+                <span>{readingFile ? 'Reading…' : 'Upload File'}</span>
               </button>
 
               <button
@@ -154,7 +158,7 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
                 aria-expanded={showPaste}
               >
                 {showPaste ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                <span>Paste Text</span>
+                <span>Paste Notes</span>
               </button>
 
               <button
@@ -176,7 +180,7 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
                 <button
                   type="button"
                   className="icon-btn"
-                  style={{ width: 30, height: 30 }}
+                  style={{ width: 32, height: 32 }}
                   onClick={tts.togglePause}
                   aria-label={tts.paused ? 'Resume' : 'Pause'}
                 >
@@ -185,7 +189,7 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
                 <button
                   type="button"
                   className="icon-btn"
-                  style={{ width: 30, height: 30 }}
+                  style={{ width: 32, height: 32 }}
                   onClick={tts.stop}
                   aria-label="Stop"
                 >
@@ -197,42 +201,48 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
                 type="button"
                 className="btn btn-soft btn-sm"
                 disabled={!course.analysis || settings.quietMode}
-                onClick={onSpeakSummary}
-                title={settings.quietMode ? 'Quiet Mode is ON' : 'Listen to bimodal summary'}
+                onClick={onSpeakAll}
+                title={settings.quietMode ? 'Quiet Mode is ON' : 'Listen All'}
               >
                 {settings.quietMode ? (
                   <VolumeX size={14} aria-hidden="true" />
                 ) : (
                   <Volume2 size={14} aria-hidden="true" />
                 )}
-                <span>{settings.quietMode ? 'Quiet Mode' : 'Read Aloud'}</span>
+                <span>{settings.quietMode ? 'Quiet Mode' : 'Listen All'}</span>
               </button>
             ))}
         </div>
       </div>
 
-      {/* Uploaded File Indicator */}
+      {/* Minimal File Pill: Clean Filename + Remove Button Only */}
       {course.attachedFile && !settings.calmReadingMode && (
         <div className="file-preview-bar" role="status">
           <span className="file-preview-icon" aria-hidden="true">
             <FileText size={18} />
           </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1E293B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {course.attachedFile.name}
-            </div>
-            <div style={{ fontSize: 12, color: '#475569' }}>
-              {course.code} &middot; {course.attachedFile.sizeKb} KB
-            </div>
+          <div
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 14,
+              fontWeight: 700,
+              color: '#1E293B',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {course.attachedFile.name}
           </div>
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 30, height: 30 }}
+            style={{ width: 36, height: 36 }}
             onClick={onClearFile}
             aria-label="Remove file"
           >
-            <X size={14} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
       )}
@@ -258,18 +268,21 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
               }}
             >
               {isBusy ? <Loader2 size={15} aria-hidden="true" /> : <Layers size={15} aria-hidden="true" />}
-              <span>{isBusy ? 'Building Cards…' : 'Create Visual Cards'}</span>
+              <span>{isBusy ? 'Organizing…' : 'Create Study Cards'}</span>
             </button>
           </div>
         </section>
       )}
 
-      {/* Guided Step-by-Step "Proceed?" Card after Chunking / Upload */}
+      {/* Guided Step-by-Step "Proceed?" Card */}
       {proceedNotice && course.analysis && (
         <ProceedPromptCard
           headline={proceedNotice}
-          question="Would you like to proceed to the next step?"
-          nextLabel="Proceed to Illustrated Quiz"
+          question="Would you like to listen now or proceed to the quiz?"
+          listenLabel="Listen Now"
+          onListenNow={onSpeakAll}
+          listenDisabled={settings.quietMode}
+          nextLabel="Proceed to Quiz"
           onProceed={onProceedToQuiz}
           onPauseStay={onDismissProceed}
           showVoiceReply={replyVoice.supported}
@@ -282,80 +295,72 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
         />
       )}
 
-      {/* Course Study Workspace OR Clean Empty State (Zero Preloaded Text) */}
+      {/* Study Workspace OR Clean Empty State */}
       {course.analysis ? (
         <>
-          {/* Bimodal Text-to-Speech Summary Card */}
-          <section
-            className={`page-card ${tts.activeSegmentId === 'bimodal-summary' ? 'speaking-card' : ''}`}
-            aria-label="Bimodal summary"
-          >
+          {/* Clean Header Card: Document Title + Listen All Speaker Button Only */}
+          <section className="page-card" aria-label="Study document title">
             <div className="page-head">
               <h1 className="page-title">{course.analysis.title}</h1>
               <button
                 type="button"
                 className="icon-btn"
                 disabled={settings.quietMode}
-                onClick={onSpeakSummary}
-                aria-label="Play bimodal summary"
-                title={settings.quietMode ? 'Quiet Mode ON' : 'Listen to summary'}
+                onClick={onSpeakAll}
+                aria-label="Listen to all study cards"
+                title={settings.quietMode ? 'Quiet Mode ON' : 'Listen All'}
               >
-                {settings.quietMode ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+                {settings.quietMode ? (
+                  <VolumeX size={17} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={17} aria-hidden="true" />
+                )}
               </button>
             </div>
-            <p className="readable-surface" style={{ margin: 0, color: '#475569' }}>
-              {course.analysis.summary}
-            </p>
           </section>
 
-          {/* Dual Coding Low-Clutter Visual Concept Cards */}
-          <section className="page-card" aria-label="Visual concept cards">
+          {/* Clean, Uncluttered Study Cards (No Decorative Left Icon Boxes) */}
+          <section className="page-card" aria-label="Study cards">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {course.analysis.chunks.map((chunk, idx) => {
                 const isDone = Boolean(course.understoodChunks[chunk.id]);
                 const isSpeaking = tts.activeSegmentId === chunk.id;
-                const visualKind = chunk.visualKind || pickVisualKind(`${chunk.title} ${chunk.summary}`, idx);
                 return (
                   <article
                     key={chunk.id}
                     className={`concept-card readable-surface ${isSpeaking ? 'speaking' : ''} ${isDone ? 'done' : ''}`}
                   >
-                    <div className="dual-coding-row">
-                      <ConceptVisualSvg kind={visualKind} size={58} />
-                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                            <span className="concept-badge">{idx + 1}</span>
-                            <strong style={{ fontSize: '1.02em', color: '#1E293B' }}>{chunk.title}</strong>
-                          </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span className="concept-badge">{idx + 1}</span>
+                        <strong style={{ fontSize: '1.02em', color: '#1E293B' }}>{chunk.title}</strong>
+                      </div>
 
-                          <div style={{ display: 'inline-flex', gap: 7 }}>
-                            <button
-                              type="button"
-                              className={`icon-btn ${isSpeaking ? 'active' : ''}`}
-                              disabled={settings.quietMode}
-                              onClick={() => onSpeakCard(chunk.id, `${chunk.title}. ${chunk.summary}`)}
-                              aria-label={`Listen to card ${idx + 1}`}
-                              title={settings.quietMode ? 'Quiet Mode ON' : 'Listen'}
-                            >
-                              <Volume2 size={16} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              className={`icon-btn ${isDone ? 'active' : ''}`}
-                              onClick={() => onToggleChunkDone(chunk.id)}
-                              aria-pressed={isDone}
-                              aria-label={`Mark card ${idx + 1} done`}
-                              title="Done"
-                            >
-                              <Check size={16} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <p style={{ margin: 0, color: '#1E293B' }}>{chunk.summary}</p>
+                      <div style={{ display: 'inline-flex', gap: 8, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className={`icon-btn ${isSpeaking ? 'active' : ''}`}
+                          disabled={settings.quietMode}
+                          onClick={() => onSpeakCard(chunk.id, `${chunk.title}. ${chunk.summary}`)}
+                          aria-label={`Listen to card ${idx + 1}`}
+                          title={settings.quietMode ? 'Quiet Mode ON' : 'Listen'}
+                        >
+                          <Volume2 size={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={`icon-btn ${isDone ? 'active' : ''}`}
+                          onClick={() => onToggleChunkDone(chunk.id)}
+                          aria-pressed={isDone}
+                          aria-label={`Mark card ${idx + 1} done`}
+                          title="Done"
+                        >
+                          <Check size={16} aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
+
+                    <p style={{ margin: 0, color: '#1E293B' }}>{chunk.summary}</p>
                   </article>
                 );
               })}
@@ -411,12 +416,12 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
             {course.code} Workspace
           </h1>
           <p style={{ margin: 0, fontSize: 14.5, color: '#475569', maxWidth: '42ch' }}>
-            Drop or upload a <strong>.pdf</strong>, <strong>.txt</strong>, or <strong>.md</strong> file to create visual concept cards, an illustrated quiz, and a Day 1–14 review plan.
+            Drop or upload a <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.pptx</strong>, <strong>.txt</strong>, or <strong>.md</strong> file to organize clean study cards and active-recall quizzes.
           </p>
           <div style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
             <button type="button" className="btn btn-primary" onClick={() => fileRef.current?.click()}>
               <FileUp size={15} aria-hidden="true" />
-              <span>Upload Study File</span>
+              <span>Upload File</span>
             </button>
             <button type="button" className="btn btn-outline" onClick={() => setShowPaste(true)}>
               <span>Paste Notes</span>

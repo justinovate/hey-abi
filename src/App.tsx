@@ -306,16 +306,13 @@ export default function App() {
           milestones: buildEbbinghausMilestones(result.title),
         }));
 
-        const positiveHeadline =
-          result.mode === 'gemini'
-            ? `Awesome! Created ${result.chunks.length} calm visual cards for ${activeCourse.code}.`
-            : notice || `Using local study mode so we can keep right moving — ${result.chunks.length} visual cards ready!`;
-        setStudyProceedNotice(positiveHeadline);
-        setStatus(`${activeCourse.code} ready · ${result.chunks.length} visual cards`, 'active');
+        const readyHeadline = 'Your study cards are ready.';
+        setStudyProceedNotice(readyHeadline);
+        setStatus(`${activeCourse.code} ready · ${result.chunks.length} study cards`, 'active');
         speakIfAudible([
           {
             id: 'chunk-proceed',
-            text: `${positiveHeadline} Would you like to proceed to the next step?`,
+            text: 'Your study cards are ready. Would you like to listen now or proceed to the quiz?',
           },
         ]);
         return result;
@@ -414,18 +411,14 @@ export default function App() {
           setStatus(`Ready when you are — upload a study file in ${activeCourse.code} to listen!`, 'active');
           return;
         }
-        speakIfAudible([
-          {
-            id: 'bimodal-summary',
-            text: `${activeCourse.analysis.title}. ${activeCourse.analysis.summary}`,
-          },
-          ...activeCourse.analysis.chunks.map((c, idx) => ({
+        speakIfAudible(
+          activeCourse.analysis.chunks.map((c, idx) => ({
             id: c.id,
             text: `Card ${idx + 1}: ${c.title}. ${c.summary}`,
-          })),
-        ]);
-        setStudyProceedNotice('Great listening session! Your cards are all set.');
-        setStatus(`Reading ${activeCourse.code} summary & cards aloud.`, 'active');
+          }))
+        );
+        setStudyProceedNotice('Your study cards are ready.');
+        setStatus(`Reading ${activeCourse.code} cards aloud.`, 'active');
       }
     },
     [commands, a11y.quietMode, activeCourse, navigate, switchToNextCourse, speakIfAudible, tts, setStatus]
@@ -476,15 +469,7 @@ export default function App() {
       attachedFile: file,
       inputText: nextText || prev.inputText,
     }));
-    const res = await runCourseAnalysis(nextText, file);
-    if (res) {
-      speakIfAudible([
-        {
-          id: 'file-ready',
-          text: `${file.name} is ready in ${activeCourse.code} with ${res.chunks.length} visual cards.`,
-        },
-      ]);
-    }
+    await runCourseAnalysis(nextText, file);
   };
 
   const handleAddCourse = (name: string, code: string) => {
@@ -607,7 +592,7 @@ export default function App() {
               }))
             }
             tts={tts}
-            onSpeakSummary={() => void executeCommand('read_aloud', false)}
+            onSpeakAll={() => void executeCommand('read_aloud', false)}
             onSpeakCard={(id, text) => speakIfAudible([{ id, text }])}
             proceedNotice={studyProceedNotice}
             onProceedToQuiz={() => {
