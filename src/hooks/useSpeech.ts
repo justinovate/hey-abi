@@ -143,6 +143,28 @@ export function isWakeWordOnly(utterance: string): boolean {
   return /^(hey|hi|hello|ok|okay)?\s*a+b+[iy]+(\s+there|\s+please)?$/i.test(normalized);
 }
 
+export function isProceedIntent(utterance: string): boolean {
+  const normalized = utterance
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /\b(yes|yeah|yep|sure|okay|ok|proceed|next|continue|go\s*ahead|let'?s\s*go|ready|sige|oo)\b/i.test(
+    normalized
+  );
+}
+
+export function isStayIntent(utterance: string): boolean {
+  const normalized = utterance
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /\b(stay|stay\s*here|pause|wait|hold\s*on|not\s*yet|later|sandali|teka)\b/i.test(
+    normalized
+  );
+}
+
 export function matchCommandFromUtterance(
   utterance: string,
   commands: VoiceCommandConfig[]
@@ -238,7 +260,7 @@ export function useVoiceRecognition(onFinalTranscript: (transcript: string) => v
 
     if (!Ctor) {
       if (!silent) {
-        setErrorMessage('Browser speech input unavailable — use Simulate or type a command below.');
+        setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
       }
       return;
     }
@@ -284,12 +306,12 @@ export function useVoiceRecognition(onFinalTranscript: (transcript: string) => v
           if (silent) {
             setNeedsGestureToArm(true);
           } else {
-            setErrorMessage('Microphone permission blocked — use "Simulate Hey, ABI!" or type below.');
+            setErrorMessage('One-tap Proceed and study buttons are ready right here — tap anytime!');
           }
         } else if (event.error === 'no-speech') {
-          // Calmly ignore silence in continuous wake listening
+          // Calmly stay ready
         } else if (event.error !== 'aborted' && !silent) {
-          setErrorMessage(`Voice paused (${event.error}). Tap mic or type below.`);
+          setErrorMessage('Voice paused for a moment — tap Proceed or any button to keep going!');
         }
       };
 
@@ -317,7 +339,7 @@ export function useVoiceRecognition(onFinalTranscript: (transcript: string) => v
       if (silent) {
         setNeedsGestureToArm(true);
       } else {
-        setErrorMessage('Could not start microphone — use "Simulate Hey, ABI!" or type below.');
+        setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
       }
     }
   }, [listening]);

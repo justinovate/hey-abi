@@ -57,7 +57,7 @@ export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<Ana
   if (forceOffline) {
     return {
       result: runDeterministicAnalysis(text, file),
-      notice: 'Processed locally in Offline Fallback mode.',
+      notice: 'Using local study mode so we can keep right moving!',
     };
   }
 
@@ -82,18 +82,18 @@ export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<Ana
     if (!data.useFallback && data.result) {
       return {
         result: data.result as AbiAnalysisResult,
-        notice: `Processed with Gemini (${data.result.model}).`,
+        notice: `Awesome! Your study cards are ready with Gemini (${data.result.model}).`,
       };
     }
 
     return {
       result: runDeterministicAnalysis(text, file),
-      notice: data.reason || 'Processed with deterministic local fallback.',
+      notice: 'Using local study mode so we can keep right moving!',
     };
   } catch {
     return {
       result: runDeterministicAnalysis(text, file),
-      notice: 'Processed offline with deterministic local fallback.',
+      notice: 'Using local study mode so we can keep right moving!',
     };
   }
 }

@@ -10,6 +10,7 @@ import {
   Lightbulb,
   Mic,
   MicOff,
+  PauseCircle,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -17,12 +18,17 @@ import {
 } from 'lucide-react';
 import { CourseWorkspace } from '../types/abi';
 import { ConceptVisualSvg, pickVisualKind } from '../components/ConceptVisualSvg';
-import { playCorrectAnswerChime, useVoiceRecognition } from '../hooks/useSpeech';
+import {
+  isProceedIntent,
+  isStayIntent,
+  playCorrectAnswerChime,
+  useVoiceRecognition,
+} from '../hooks/useSpeech';
 
 const POSITIVE_HEADLINES = [
+  "Awesome work! You're building real momentum.",
   'Nice work! You nailed that recall step.',
-  'Great recall! That pathway is getting stronger.',
-  'Well done! You locked in this concept.',
+  "Great recall! You're locking this concept in.",
 ];
 
 interface CourseQuizPageProps {
@@ -33,7 +39,7 @@ interface CourseQuizPageProps {
   onSelectOption: (qId: string, idx: number) => void;
   onClearOption: (qId: string) => void;
   onResetQuiz: () => void;
-  onSpeakQuestion: (id: string, text: string) => void;
+  onSpeakText: (id: string, text: string) => void;
   onGoToStudy: () => void;
   onGoToPlan: () => void;
 }
@@ -46,14 +52,16 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
   onSelectOption,
   onClearOption,
   onResetQuiz,
-  onSpeakQuestion,
+  onSpeakText,
   onGoToStudy,
   onGoToPlan,
 }) => {
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [pausedHere, setPausedHere] = useState(false);
 
   useEffect(() => {
     setCurrentIdx(0);
+    setPausedHere(false);
   }, [course.id, course.analysis]);
 
   const quiz = course.analysis?.quiz ?? [];
@@ -61,22 +69,49 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
   const safeIdx = Math.min(currentIdx, Math.max(0, total - 1));
   const currentQ = quiz[safeIdx];
 
-  const handleChooseOption = (questionId: string, optionIdx: number, correctIdx: number) => {
-    onSelectOption(questionId, optionIdx);
-    if (optionIdx === correctIdx && !quietMode && soundEffects) {
-      playCorrectAnswerChime();
+  const advanceStep = () => {
+    setPausedHere(false);
+    if (safeIdx < total - 1) {
+      setCurrentIdx((i) => Math.min(total - 1, i + 1));
+    } else {
+      onGoToPlan();
     }
   };
 
-  // Allow speaking "Option A / B / C" or "Next" directly on the Quiz page
+  const handleChooseOption = (questionId: string, optionIdx: number, correctIdx: number) => {
+    setPausedHere(false);
+    onSelectOption(questionId, optionIdx);
+    if (optionIdx === correctIdx) {
+      if (!quietMode && soundEffects) {
+        playCorrectAnswerChime();
+      }
+      const headline = POSITIVE_HEADLINES[safeIdx % POSITIVE_HEADLINES.length];
+      const ask =
+        safeIdx < total - 1
+          ? 'Ready to proceed to the next question?'
+          : 'Would you like to proceed to your study plan?';
+      onSpeakText(`quiz-pos-${questionId}`, `${headline} ${ask}`);
+    } else {
+      onSpeakText(
+        `quiz-clue-${questionId}`,
+        "You're close! Let's look at this clue together and try again when you're ready."
+      );
+    }
+  };
+
+  // Voice response for options ("Option A / B / C") AND "Yes, proceed" / "Next" / "Stay here"
   const quizVoice = useVoiceRecognition((spoken) => {
     if (!currentQ) return;
     const lower = spoken.toLowerCase().trim();
-    if (/\b(next|next\s+question|continue)\b/i.test(lower)) {
-      if (safeIdx < total - 1) setCurrentIdx((i) => Math.min(total - 1, i + 1));
+    if (isProceedIntent(lower)) {
+      advanceStep();
       return;
     }
-    if (/\b(try\s+again|retry|clear)\b/i.test(lower)) {
+    if (isStayIntent(lower)) {
+      setPausedHere(true);
+      return;
+    }
+    if (/\b(try\s+again|retry|another\s+try)\b/i.test(lower)) {
       onClearOption(currentQ.id);
       return;
     }
@@ -97,11 +132,11 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
           {course.code} Quiz
         </h1>
         <p style={{ margin: 0, fontSize: 14.5, color: '#475569', maxWidth: '38ch' }}>
-          Upload a .pdf, .txt, or .md file in <strong>{course.code}</strong> to generate an illustrated active-recall check.
+          Upload a .pdf, .txt, or .md file in <strong>{course.code}</strong> whenever you&apos;re ready to practice together.
         </p>
         <button type="button" className="btn btn-primary" onClick={onGoToStudy}>
           <FileUp size={16} aria-hidden="true" />
-          <span>Upload Study File</span>
+          <span>Proceed to Upload Study File</span>
         </button>
       </section>
     );
@@ -109,7 +144,7 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
 
   const picked = course.quizSelections[currentQ.id];
   const hasPicked = typeof picked === 'number';
-  const isCorrect = hasPicked && picked === currentQ.correctIndex;
+  const isStrongRecall = hasPicked && picked === currentQ.correctIndex;
   const visualKind = currentQ.visualKind || pickVisualKind(currentQ.question, safeIdx);
   const soundActive = soundEffects && !quietMode;
 
@@ -125,17 +160,20 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
           <div className="step-dots" role="group" aria-label="Question steps">
             {quiz.map((item, idx) => {
               const ans = course.quizSelections[item.id];
-              const doneCorrect = typeof ans === 'number' && ans === item.correctIndex;
+              const completed = typeof ans === 'number' && ans === item.correctIndex;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={`step-dot ${idx === safeIdx ? 'active' : doneCorrect ? 'answered' : ''}`}
-                  onClick={() => setCurrentIdx(idx)}
+                  className={`step-dot ${idx === safeIdx ? 'active' : completed ? 'answered' : ''}`}
+                  onClick={() => {
+                    setPausedHere(false);
+                    setCurrentIdx(idx);
+                  }}
                   aria-label={`Question ${idx + 1}`}
                   aria-current={idx === safeIdx ? 'step' : undefined}
                 >
-                  {doneCorrect && idx !== safeIdx ? <Check size={14} aria-hidden="true" /> : idx + 1}
+                  {completed && idx !== safeIdx ? <Check size={14} aria-hidden="true" /> : idx + 1}
                 </button>
               );
             })}
@@ -143,20 +181,18 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
         </div>
 
         <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
-          {/* Sound Effect Chime Toggle */}
           <button
             type="button"
             className={`icon-btn ${soundActive ? '' : 'active'}`}
             onClick={onToggleSoundEffects}
             disabled={quietMode}
             aria-pressed={soundActive}
-            aria-label={soundActive ? 'Gentle chime ON — tap to mute' : 'Gentle chime OFF — tap to enable'}
-            title={quietMode ? 'Muted by Quiet Mode' : soundActive ? 'Chime: ON' : 'Chime: OFF'}
+            aria-label={soundActive ? 'Gentle chime ON' : 'Gentle chime OFF'}
+            title={quietMode ? 'Quiet Mode ON' : soundActive ? 'Chime: ON' : 'Chime: OFF'}
           >
             {soundActive ? <Bell size={16} aria-hidden="true" /> : <BellOff size={16} aria-hidden="true" />}
           </button>
 
-          {/* Voice Answer Mic */}
           {quizVoice.supported && (
             <button
               type="button"
@@ -167,20 +203,19 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
                   : quizVoice.startListening({ silent: false, continuous: false })
               }
               aria-pressed={quizVoice.listening}
-              aria-label={quizVoice.listening ? 'Stop voice answer' : 'Speak your answer (Option A, B, or C)'}
-              title='Speak "Option A", "B", or "C"'
+              aria-label={quizVoice.listening ? 'Stop voice reply' : 'Answer or say Proceed by voice'}
+              title='Say "Option A/B/C", "Yes, proceed", or "Stay here"'
             >
               {quizVoice.listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
             </button>
           )}
 
-          {/* Read Question Aloud */}
           <button
             type="button"
             className="icon-btn"
             disabled={quietMode}
             onClick={() =>
-              onSpeakQuestion(
+              onSpeakText(
                 currentQ.id,
                 `Question ${safeIdx + 1}: ${currentQ.question}. ${currentQ.options
                   .map((o, i) => `Option ${String.fromCharCode(65 + i)}: ${o}`)
@@ -193,16 +228,16 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
             {quietMode ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
           </button>
 
-          {/* Reset Quiz */}
           <button
             type="button"
             className="icon-btn"
             onClick={() => {
               onResetQuiz();
               setCurrentIdx(0);
+              setPausedHere(false);
             }}
             aria-label="Restart quiz"
-            title="Restart"
+            title="Start Fresh"
           >
             <RotateCcw size={15} aria-hidden="true" />
           </button>
@@ -211,11 +246,11 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
 
       {quizVoice.listening && (
         <div className="status-pill active" style={{ alignSelf: 'flex-start' }} role="status">
-          <span>Listening… Say &ldquo;Option A&rdquo;, &ldquo;Option B&rdquo;, or &ldquo;Option C&rdquo;</span>
+          <span>Listening… Say &ldquo;Option A / B / C&rdquo;, &ldquo;Yes, proceed&rdquo;, or &ldquo;Stay here&rdquo;</span>
         </div>
       )}
 
-      {/* Illustrated 1-Question Active-Recall Card */}
+      {/* Illustrated 1-Question Card */}
       <div className="quiz-box readable-surface">
         <div className="dual-coding-row" style={{ alignItems: 'center' }}>
           <ConceptVisualSvg kind={visualKind} size={58} />
@@ -268,8 +303,8 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
           })}
         </div>
 
-        {/* Pop-Out Positive Feedback Card on Correct Answer */}
-        {hasPicked && isCorrect && (
+        {/* Pop-Out Encouragement Card + "Ready to proceed?" Loop on Strong Recall */}
+        {hasPicked && isStrongRecall && (
           <div className="quiz-popout-card" role="status" aria-live="polite">
             <div className="quiz-popout-head">
               <Sparkles size={19} color="#0F766E" aria-hidden="true" />
@@ -278,58 +313,94 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
             <p style={{ margin: 0, color: '#1E293B', fontSize: '0.96em' }}>
               {currentQ.supportiveExplanation}
             </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 2 }}>
-              {safeIdx < total - 1 ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setCurrentIdx((i) => Math.min(total - 1, i + 1))}
-                >
-                  <span>Next Question</span>
+
+            {pausedHere ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <span style={{ fontSize: 13.5, color: '#0F766E', fontWeight: 600 }}>
+                  Take all the time you need — tap Proceed whenever you&apos;re ready.
+                </span>
+                <button type="button" className="btn btn-primary" onClick={advanceStep}>
+                  <span>{safeIdx < total - 1 ? 'Proceed to Next Question' : 'Proceed to Study Plan'}</span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={onGoToPlan}
-                >
-                  <CheckCircle2 size={16} aria-hidden="true" />
-                  <span>Open Day 1–14 Study Plan</span>
-                </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0F766E' }}>
+                  {safeIdx < total - 1
+                    ? 'Ready to proceed to the next question?'
+                    : 'Would you like to proceed to your Day 1–14 Study Plan?'}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={advanceStep}
+                    style={{ flex: '1 1 180px' }}
+                  >
+                    <span>{safeIdx < total - 1 ? 'Proceed' : 'Proceed to Study Plan'}</span>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setPausedHere(true)}
+                  >
+                    <PauseCircle size={16} aria-hidden="true" />
+                    <span>Pause / Stay</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
-        {/* Supportive, Low-Pressure Hint + Try Again on Incorrect Answer */}
-        {hasPicked && !isCorrect && (
+        {/* Warm, Constructive Clue Card (Zero Negative Wording) */}
+        {hasPicked && !isStrongRecall && (
           <div className="quiz-gentle-card" role="status" aria-live="polite">
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-              <Lightbulb size={19} color="#854D0E" style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
-              <span style={{ fontSize: '0.96em' }}>{currentQ.gentleHint}</span>
+              <Lightbulb size={19} color="#0F766E" style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <strong style={{ color: '#0F766E', fontSize: 15 }}>
+                  You&apos;re close — let&apos;s look at this clue together and try again when you&apos;re ready!
+                </strong>
+                <span style={{ fontSize: '0.95em', color: '#1E293B' }}>{currentQ.gentleHint}</span>
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               <button
                 type="button"
-                className="btn btn-outline"
+                className="btn btn-primary"
                 onClick={() => onClearOption(currentQ.id)}
+                style={{ flex: '1 1 150px' }}
               >
                 <RotateCcw size={15} aria-hidden="true" />
                 <span>Try Again</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={advanceStep}
+                style={{ flex: '1 1 160px' }}
+              >
+                <span>Proceed to Next Step</span>
+                <ChevronRight size={15} aria-hidden="true" />
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* Bottom Step Navigation */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
         <button
           type="button"
           className="btn btn-outline"
           disabled={safeIdx === 0}
-          onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+          onClick={() => {
+            setPausedHere(false);
+            setCurrentIdx((i) => Math.max(0, i - 1));
+          }}
         >
           <ChevronLeft size={16} aria-hidden="true" />
           <span>Back</span>
@@ -343,7 +414,10 @@ export const CourseQuizPage: React.FC<CourseQuizPageProps> = ({
           type="button"
           className="btn btn-soft"
           disabled={safeIdx >= total - 1}
-          onClick={() => setCurrentIdx((i) => Math.min(total - 1, i + 1))}
+          onClick={() => {
+            setPausedHere(false);
+            setCurrentIdx((i) => Math.min(total - 1, i + 1));
+          }}
         >
           <span>Next</span>
           <ChevronRight size={16} aria-hidden="true" />

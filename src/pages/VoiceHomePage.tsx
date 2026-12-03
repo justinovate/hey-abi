@@ -2,11 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
+  ChevronRight,
   FileUp,
   FolderOpen,
   Mic,
   MicOff,
   Pause,
+  PauseCircle,
   Play,
   RotateCcw,
   Send,
@@ -51,6 +53,8 @@ interface VoiceHomePageProps {
   statusText: string;
   statusTone: 'idle' | 'active' | 'warn';
   isBusy: boolean;
+  onProceedNext: () => void;
+  onPauseStay: () => void;
   onExecuteCommand: (id: CommandId) => void;
   onNavigate: (route: AppRoute) => void;
   onTypedUtterance: (text: string) => void;
@@ -72,6 +76,8 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
   statusText,
   statusTone,
   isBusy,
+  onProceedNext,
+  onPauseStay,
   onExecuteCommand,
   onNavigate,
   onTypedUtterance,
@@ -173,7 +179,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
         ))}
       </div>
 
-      {/* Spoken / Visual Response Card */}
+      {/* Spoken / Visual Response Card + Guided "Proceed?" Loop */}
       {isAwake && (
         <div className="abi-greeting-card" role="status">
           <img
@@ -184,9 +190,32 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
           <p className="abi-spoken-text readable-surface">&ldquo;{abiResponseText}&rdquo;</p>
           {lastHeard && (
             <div style={{ fontSize: 12.5, color: '#475569', marginTop: -8 }}>
-              Command: <strong>&ldquo;{lastHeard}&rdquo;</strong>
+              Heard: <strong>&ldquo;{lastHeard}&rdquo;</strong>
             </div>
           )}
+
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#0F766E' }}>
+            Would you like to proceed to the next step?
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', width: '100%' }}>
+            <button type="button" className="btn btn-primary" onClick={onProceedNext} style={{ flex: '1 1 170px' }}>
+              <span>
+                {activeCourse.analysis ? 'Proceed to Study Cards' : 'Proceed to Upload Notes'}
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn btn-outline" onClick={onPauseStay}>
+              <PauseCircle size={16} aria-hidden="true" />
+              <span>Pause / Stay</span>
+            </button>
+          </div>
+
+          <div style={{ fontSize: 12, color: '#475569' }}>
+            Say <strong>&ldquo;Yes, proceed&rdquo;</strong>, <strong>&ldquo;Next&rdquo;</strong>, or{' '}
+            <strong>&ldquo;Stay here&rdquo;</strong>
+          </div>
+
           {tts.supported && tts.speaking && (
             <div className="tts-pill">
               <Volume2 size={14} aria-hidden="true" />

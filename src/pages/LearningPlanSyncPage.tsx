@@ -38,12 +38,16 @@ import {
   triggerBlobDownload,
 } from '../utils/documentGenerators';
 import { triggerConnectorWebhook, uploadFileToDriveFolder } from '../engine/apiClient';
+import { ProceedPromptCard } from '../components/ProceedPromptCard';
+import { isProceedIntent, isStayIntent, useVoiceRecognition } from '../hooks/useSpeech';
 
 interface LearningPlanSyncPageProps {
   course: CourseWorkspace;
   driveConfig: DriveConfig;
   onToggleMilestone: (milestoneId: string) => void;
   onToggleMicroStep: (stepId: string) => void;
+  onSpeakPrompt: (text: string) => void;
+  onGoHome: () => void;
   onRecordSync: (
     type: 'calendar' | 'canvas' | 'notion' | 'reminders' | 'drive' | 'export',
     title: string,
@@ -88,6 +92,8 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
   driveConfig,
   onToggleMilestone,
   onToggleMicroStep,
+  onSpeakPrompt,
+  onGoHome,
   onRecordSync,
 }) => {
   const [selectedApp, setSelectedApp] = useState<SyncTargetApp>('google-calendar');
@@ -100,6 +106,12 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
   const [packConfirmed, setPackConfirmed] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [packFeedback, setPackFeedback] = useState<string | null>(null);
+  const [proceedHeadline, setProceedHeadline] = useState<string | null>(null);
+
+  const replyVoice = useVoiceRecognition((spoken) => {
+    if (isProceedIntent(spoken)) onGoHome();
+    else if (isStayIntent(spoken)) setProceedHeadline(null);
+  });
 
   const completedCount = course.milestones.filter((m) => m.completed).length;
 
@@ -144,7 +156,9 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
       if (selectedApp === 'google-calendar') {
         const title = syncToGoogleCalendar(course, selectedMilestoneIdx);
         onRecordSync('calendar', title, 'Google Calendar');
-        setSyncFeedback('Opened pre-filled Google Calendar event.');
+        setSyncFeedback('Opened your pre-filled Google Calendar session.');
+        setProceedHeadline('Awesome! Your study session is ready in Google Calendar.');
+        onSpeakPrompt('Awesome! Your study session is ready in Google Calendar. Would you like to proceed to the next step?');
       } else if (selectedApp === 'canvas-lms') {
         const file = exportForCanvasLms(course);
         if (driveConfig.webhookUrl.trim()) {
@@ -156,7 +170,9 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
           });
         }
         onRecordSync('canvas', file, 'Canvas LMS (.ics)');
-        setSyncFeedback(`Downloaded Canvas LMS calendar import (${file}).`);
+        setSyncFeedback(`Saved your Canvas LMS schedule (${file}).`);
+        setProceedHeadline('Nice work! Your Canvas LMS schedule is ready.');
+        onSpeakPrompt('Nice work! Your Canvas schedule is ready. Would you like to proceed to the next step?');
       } else if (selectedApp === 'notion') {
         const file = await exportForNotion(course);
         if (driveConfig.webhookUrl.trim()) {
@@ -168,11 +184,15 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
           });
         }
         onRecordSync('notion', file, 'Notion Markdown');
-        setSyncFeedback('Copied Notion checklist to clipboard & downloaded .md import.');
+        setSyncFeedback('Copied Notion checklist & saved your .md import.');
+        setProceedHeadline('Awesome! Your Notion study plan is copied and ready.');
+        onSpeakPrompt('Awesome! Your Notion study plan is ready. Would you like to proceed to the next step?');
       } else if (selectedApp === 'apple-reminders') {
         const file = await exportForAppleReminders(course);
         onRecordSync('reminders', file, 'Apple Reminders (.ics)');
-        setSyncFeedback('Downloaded Apple Reminders file & copied iOS checklist.');
+        setSyncFeedback('Saved Apple Reminders file & copied your iOS checklist.');
+        setProceedHeadline('All set! Your Apple Reminders are ready across devices.');
+        onSpeakPrompt('All set! Your Apple Reminders are ready. Would you like to proceed to the next step?');
       }
       setSyncConfirmed(false);
     } finally {
@@ -241,11 +261,13 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
 
       triggerBlobDownload(artifact.blob, artifact.fileName);
       onRecordSync('drive', artifact.fileName, `${packFormat.toUpperCase()} Pack`);
-      setPackFeedback(
+      const msg =
         res.mode === 'google-drive-api'
-          ? `Uploaded "${artifact.fileName}" to ${driveConfig.folderName}.`
-          : `Exported "${artifact.fileName}" for ${driveConfig.folderName}.`
-      );
+          ? `Awesome! Saved "${artifact.fileName}" directly to ${driveConfig.folderName}.`
+          : `Using local study mode so we can keep right moving — saved "${artifact.fileName}"!`;
+      setPackFeedback(msg);
+      setProceedHeadline(msg);
+      onSpeakPrompt(`${msg} Would you like to proceed to the next step?`);
       setPackConfirmed(false);
     } finally {
       setPackBusy(false);
@@ -254,6 +276,23 @@ export const LearningPlanSyncPage: React.FC<LearningPlanSyncPageProps> = ({
 
   return (
     <>
+      {proceedHeadline && (
+        <ProceedPromptCard
+          headline={proceedHeadline}
+          question="Would you like to proceed to the next step?"
+          nextLabel="Proceed to Voice Home"
+          onProceed={onGoHome}
+          onPauseStay={() => setProceedHeadline(null)}
+          showVoiceReply={replyVoice.supported}
+          voiceListening={replyVoice.listening}
+          onToggleVoiceReply={() =>
+            replyVoice.listening
+              ? replyVoice.stopListening()
+              : replyVoice.startListening({ silent: false, continuous: false })
+          }
+        />
+      )}
+
       {/* 1. Ebbinghaus Forgetting Curve & Day 1, 3, 7, 14 Spaced Review Plan */}
       <section className="page-card" aria-label="Learning Curve Study Plan">
         <div className="page-head">

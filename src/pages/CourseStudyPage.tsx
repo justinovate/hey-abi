@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import { AccessibilitySettings, AttachedFile, CourseWorkspace } from '../types/abi';
 import { ConceptVisualSvg, pickVisualKind } from '../components/ConceptVisualSvg';
+import { ProceedPromptCard } from '../components/ProceedPromptCard';
 import { processUploadedFile } from '../utils/fileExtractor';
+import { isProceedIntent, isStayIntent, useVoiceRecognition } from '../hooks/useSpeech';
 
 const COURSE_UPLOAD_ACCEPT = '.pdf,.txt,.md';
 
@@ -45,6 +47,9 @@ interface CourseStudyPageProps {
   };
   onSpeakSummary: () => void;
   onSpeakCard: (id: string, text: string) => void;
+  proceedNotice: string | null;
+  onProceedToQuiz: () => void;
+  onDismissProceed: () => void;
 }
 
 export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
@@ -62,11 +67,19 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
   tts,
   onSpeakSummary,
   onSpeakCard,
+  proceedNotice,
+  onProceedToQuiz,
+  onDismissProceed,
 }) => {
   const [showPaste, setShowPaste] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const replyVoice = useVoiceRecognition((spoken) => {
+    if (isProceedIntent(spoken)) onProceedToQuiz();
+    else if (isStayIntent(spoken)) onDismissProceed();
+  });
 
   const handleIncoming = async (file: File | undefined) => {
     if (!file) return;
@@ -249,6 +262,24 @@ export const CourseStudyPage: React.FC<CourseStudyPageProps> = ({
             </button>
           </div>
         </section>
+      )}
+
+      {/* Guided Step-by-Step "Proceed?" Card after Chunking / Upload */}
+      {proceedNotice && course.analysis && (
+        <ProceedPromptCard
+          headline={proceedNotice}
+          question="Would you like to proceed to the next step?"
+          nextLabel="Proceed to Illustrated Quiz"
+          onProceed={onProceedToQuiz}
+          onPauseStay={onDismissProceed}
+          showVoiceReply={replyVoice.supported}
+          voiceListening={replyVoice.listening}
+          onToggleVoiceReply={() =>
+            replyVoice.listening
+              ? replyVoice.stopListening()
+              : replyVoice.startListening({ silent: false, continuous: false })
+          }
+        />
       )}
 
       {/* Course Study Workspace OR Clean Empty State (Zero Preloaded Text) */}

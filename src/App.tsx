@@ -10,6 +10,8 @@ import {
 import { DEFAULT_COMMANDS, DEFAULT_DRIVE_FOLDER_NAME } from './data/commands';
 import { analyzeStudyMaterial, BackendHealth, fetchBackendHealth } from './engine/apiClient';
 import {
+  isProceedIntent,
+  isStayIntent,
   isWakeWordOnly,
   matchCommandFromUtterance,
   playGentleChime,
@@ -162,6 +164,7 @@ export default function App() {
   const [abiResponseText, setAbiResponseText] = useState(
     "Hi! I'm ABI. How can I help you study today?"
   );
+  const [studyProceedNotice, setStudyProceedNotice] = useState<string | null>(null);
   const [statusText, setStatusText] = useState(`Listening for 'Hey, Abi'...`);
   const [statusTone, setStatusTone] = useState<'idle' | 'active' | 'warn'>('idle');
 
@@ -279,14 +282,14 @@ export default function App() {
       const targetFile = overrideFile !== undefined ? overrideFile : activeCourse.attachedFile;
 
       if (!targetText.trim() && !targetFile) {
-        setStatus(`Upload a .pdf, .txt, or .md file in ${activeCourse.code} first.`, 'warn');
+        setStatus(`Ready when you are — upload a study file in ${activeCourse.code} to get started.`, 'active');
         navigate('/study');
         return null;
       }
 
       setIsBusy(true);
       try {
-        const { result } = await analyzeStudyMaterial({
+        const { result, notice } = await analyzeStudyMaterial({
           text: targetText,
           file: targetFile,
           focusAction: 'full',
@@ -303,13 +306,24 @@ export default function App() {
           milestones: buildEbbinghausMilestones(result.title),
         }));
 
+        const positiveHeadline =
+          result.mode === 'gemini'
+            ? `Awesome! Created ${result.chunks.length} calm visual cards for ${activeCourse.code}.`
+            : notice || `Using local study mode so we can keep right moving — ${result.chunks.length} visual cards ready!`;
+        setStudyProceedNotice(positiveHeadline);
         setStatus(`${activeCourse.code} ready · ${result.chunks.length} visual cards`, 'active');
+        speakIfAudible([
+          {
+            id: 'chunk-proceed',
+            text: `${positiveHeadline} Would you like to proceed to the next step?`,
+          },
+        ]);
         return result;
       } finally {
         setIsBusy(false);
       }
     },
-    [activeCourse, forceOffline, ephemeralApiKey, navigate, setStatus, updateActiveCourse]
+    [activeCourse, forceOffline, ephemeralApiKey, navigate, setStatus, speakIfAudible, updateActiveCourse]
   );
 
   const switchToNextCourse = useCallback(() => {
@@ -326,7 +340,7 @@ export default function App() {
     async (id: CommandId, fromVoice = false) => {
       const cmd = commands.find((c) => c.id === id);
       if (!cmd || !cmd.enabled) {
-        setStatus(`"${cmd?.label || id}" is toggled OFF in Customize Commands.`, 'warn');
+        setStatus(`"${cmd?.label || id}" is resting in Customize Commands — turn it on anytime!`, 'active');
         return;
       }
 
@@ -340,8 +354,10 @@ export default function App() {
           setSimulatingWake(true);
           setTimeout(() => setSimulatingWake(false), 2600);
         }
-        setStatus(a11y.quietMode ? 'Quiet Mode · Visual controls ready' : `Listening for 'Hey, Abi'...`, 'active');
-        speakIfAudible([{ id: 'wake-greeting', text: greeting }]);
+        setStatus(a11y.quietMode ? 'Quiet Mode · One-tap controls ready' : `Listening for 'Hey, Abi'...`, 'active');
+        speakIfAudible([
+          { id: 'wake-greeting', text: `${greeting} Would you like to proceed to the next step?` },
+        ]);
         return;
       }
 
@@ -390,12 +406,12 @@ export default function App() {
 
       if (id === 'read_aloud') {
         if (a11y.quietMode) {
-          setStatus('Quiet Mode is ON — turn off Quiet Mode to play audio.', 'warn');
+          setStatus('Quiet Mode is ON — enjoy calm visual reading, or tap the speaker anytime!', 'active');
           return;
         }
         navigate('/study');
         if (!activeCourse.analysis) {
-          setStatus(`Upload a study file in ${activeCourse.code} first.`, 'warn');
+          setStatus(`Ready when you are — upload a study file in ${activeCourse.code} to listen!`, 'active');
           return;
         }
         speakIfAudible([
@@ -408,11 +424,17 @@ export default function App() {
             text: `Card ${idx + 1}: ${c.title}. ${c.summary}`,
           })),
         ]);
-        setStatus(`Reading ${activeCourse.code} bimodal summary & cards aloud.`, 'active');
+        setStudyProceedNotice('Great listening session! Your cards are all set.');
+        setStatus(`Reading ${activeCourse.code} summary & cards aloud.`, 'active');
       }
     },
     [commands, a11y.quietMode, activeCourse, navigate, switchToNextCourse, speakIfAudible, tts, setStatus]
   );
+
+  const handleProceedFromHome = useCallback(() => {
+    setIsAwake(false);
+    navigate('/study');
+  }, [navigate]);
 
   const handleUtterance = useCallback(
     (utterance: string, fromVoice = false) => {
@@ -421,18 +443,27 @@ export default function App() {
         void executeCommand('wake_abi', fromVoice);
         return;
       }
+      if (isAwake && isProceedIntent(utterance)) {
+        handleProceedFromHome();
+        return;
+      }
+      if (isAwake && isStayIntent(utterance)) {
+        setIsAwake(false);
+        setStatus('Take your time — tap Hey, ABI! whenever you are ready.', 'active');
+        return;
+      }
       const { command, disabledMatch } = matchCommandFromUtterance(utterance, commands);
       if (disabledMatch) {
-        setStatus(`"${disabledMatch.label}" is turned OFF in Customize Commands.`, 'warn');
+        setStatus(`"${disabledMatch.label}" is resting in Customize Commands — turn it on anytime!`, 'active');
         return;
       }
       if (command) {
         void executeCommand(command.id, fromVoice);
       } else {
-        setStatus(`Heard "${utterance}" — try "Switch course", "Quiet mode", "Make quiz", or "Set reminder".`, 'warn');
+        setStatus('Got it! Tap Proceed or pick any study step below to keep moving.', 'active');
       }
     },
-    [commands, executeCommand, setStatus]
+    [commands, executeCommand, handleProceedFromHome, isAwake, setStatus]
   );
 
   const voice = useVoiceRecognition((text) => handleUtterance(text, true));
@@ -532,6 +563,11 @@ export default function App() {
             statusText={statusText}
             statusTone={statusTone}
             isBusy={isBusy}
+            onProceedNext={handleProceedFromHome}
+            onPauseStay={() => {
+              setIsAwake(false);
+              setStatus('Take your time — tap Hey, ABI! whenever you are ready.', 'active');
+            }}
             onExecuteCommand={(id) => void executeCommand(id, false)}
             onNavigate={navigate}
             onTypedUtterance={(text) => handleUtterance(text, false)}
@@ -573,6 +609,12 @@ export default function App() {
             tts={tts}
             onSpeakSummary={() => void executeCommand('read_aloud', false)}
             onSpeakCard={(id, text) => speakIfAudible([{ id, text }])}
+            proceedNotice={studyProceedNotice}
+            onProceedToQuiz={() => {
+              setStudyProceedNotice(null);
+              navigate('/quiz');
+            }}
+            onDismissProceed={() => setStudyProceedNotice(null)}
           />
         )}
 
@@ -600,7 +642,7 @@ export default function App() {
             onResetQuiz={() =>
               updateActiveCourse((prev) => ({ ...prev, quizSelections: {} }))
             }
-            onSpeakQuestion={(id, text) => speakIfAudible([{ id, text }])}
+            onSpeakText={(id, text) => speakIfAudible([{ id, text }])}
             onGoToStudy={() => navigate('/study')}
             onGoToPlan={() => navigate('/plan')}
           />
@@ -626,6 +668,8 @@ export default function App() {
                 ),
               }))
             }
+            onSpeakPrompt={(text) => speakIfAudible([{ id: `plan-${Date.now()}`, text }])}
+            onGoHome={() => navigate('/')}
             onRecordSync={(type, title, method) => {
               const timestamp = new Date().toLocaleTimeString([], {
                 hour: '2-digit',

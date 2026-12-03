@@ -589,9 +589,9 @@ a {
 }
 
 .status-pill.warn {
-  background: var(--amber-soft);
-  border-color: var(--amber-border);
-  color: var(--amber-text);
+  background: var(--bg-teal-soft);
+  border-color: var(--teal-border-strong);
+  color: var(--teal-hover);
 }
 
 .quick-voice-chips {
@@ -949,8 +949,8 @@ a {
 }
 
 .quiz-opt.hint {
-  border-color: var(--amber-border);
-  background: var(--amber-soft);
+  border-color: var(--teal-border-strong);
+  background: var(--bg-subtle);
 }
 
 .quiz-feedback {
@@ -967,9 +967,9 @@ a {
 }
 
 .quiz-feedback.gentle {
-  background: var(--amber-soft);
-  border: 1px solid var(--amber-border);
-  color: var(--amber-text);
+  background: var(--bg-subtle);
+  border: 1px solid var(--teal-border-strong);
+  color: var(--text-primary);
 }
 
 /* Google Sync Page */
@@ -1430,14 +1430,15 @@ a {
 }
 
 .quiz-gentle-card {
-  padding: 16px 18px;
+  padding: 18px 20px;
   border-radius: 16px;
-  background: var(--amber-soft);
-  border: 1.5px solid var(--amber-border);
-  color: var(--amber-text);
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--teal-border-strong);
+  color: var(--text-primary);
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: calmPopIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Quiet Mode reduces motion across the entire UI */
