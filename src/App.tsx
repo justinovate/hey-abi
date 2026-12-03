@@ -31,6 +31,7 @@ import {
   isWakeWordOnly,
   matchCommandFromUtterance,
   playGentleChime,
+  stripWakePrefix,
   useSpeechSynthesis,
   useVoiceRecognition,
 } from './hooks/useSpeech';
@@ -160,7 +161,9 @@ export default function App() {
     "Hi! I'm ABI. How can I help you study today?"
   );
   const [studyProceedNotice, setStudyProceedNotice] = useState<string | null>(null);
-  const [statusText, setStatusText] = useState(`Listening for 'Hey, ABI!'...`);
+  const [statusText, setStatusText] = useState(
+    `Tap 'Hey, ABI!' to speak, or pick a button below`
+  );
   const [statusTone, setStatusTone] = useState<'idle' | 'active' | 'warn'>('idle');
 
   const tts = useSpeechSynthesis();
@@ -432,33 +435,39 @@ export default function App() {
   const handleUtterance = useCallback(
     (utterance: string, fromVoice = false) => {
       setLastHeard(utterance);
-      const lower = utterance.toLowerCase();
+      const stripped = stripWakePrefix(utterance) || utterance.toLowerCase().trim();
 
       if (isWakeWordOnly(utterance)) {
         wakeAbi(fromVoice);
         return;
       }
-      if (isAwake && isProceedIntent(utterance)) {
+      if (isAwake && isProceedIntent(stripped)) {
         handleProceedFromHome();
         return;
       }
-      if (isAwake && isStayIntent(utterance)) {
+      if (isAwake && isStayIntent(stripped)) {
         setIsAwake(false);
         setStatus('Take your time — tap Hey, ABI! whenever you are ready.', 'active');
         return;
       }
-      if (/\b(switch\s+course|next\s+course|change\s+course)\b/i.test(lower)) {
+      if (/\b(switch\s+course|next\s+course|change\s+course)\b/i.test(stripped)) {
+        if (!a11y.quietMode) playGentleChime();
         const next = switchToNextCourse();
         setIsAwake(true);
         setAbiResponseText(`Switched to ${next.code} (${next.name}).`);
-        speakIfAudible([{ id: 'switch-course', text: `Switched to ${next.code}.` }]);
+        speakIfAudible([
+          {
+            id: 'switch-course',
+            text: `Switched to ${next.code}. Would you like to proceed to the next step?`,
+          },
+        ]);
         return;
       }
-      if (/\b(quiet\s+mode|silent\s+mode|mute\s+voice)\b/i.test(lower)) {
+      if (/\b(quiet\s+mode|silent\s+mode|mute\s+voice)\b/i.test(stripped)) {
         toggleQuietMode();
         return;
       }
-      if (/\b(make\s+quiz|quiz\s+me|take\s+a?\s*quiz|active\s+recall)\b/i.test(lower)) {
+      if (/\b(make\s+quiz|quiz\s+me|take\s+a?\s*quiz|active\s+recall)\b/i.test(stripped)) {
         if (!a11y.quietMode) playGentleChime();
         navigate('/quiz');
         const msg = activeCourse.analysis
@@ -471,12 +480,20 @@ export default function App() {
 
       const { command, disabledMatch } = matchCommandFromUtterance(utterance, commands);
       if (disabledMatch) {
+        setIsAwake(true);
+        setAbiResponseText(
+          `"${disabledMatch.label}" is paused in Customize Commands — turn it back on anytime!`
+        );
         setStatus(`"${disabledMatch.label}" is resting in Customize Commands — turn it on anytime!`, 'active');
         return;
       }
       if (command) {
         void executeCommand(command.id, fromVoice);
       } else {
+        setIsAwake(true);
+        setAbiResponseText(
+          "Got it! Tap Proceed or pick any one-tap study button below whenever you're ready."
+        );
         setStatus('Got it! Tap Proceed or pick any study step below to keep moving.', 'active');
       }
     },

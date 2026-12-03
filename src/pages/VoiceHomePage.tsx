@@ -101,22 +101,12 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
     }
   }, [initialShowCustomize]);
 
+  // Stop live mic listening cleanly if Quiet Mode is turned on
   useEffect(() => {
-    if (!voice.supported || quietMode) return;
-    voice.startListening({ silent: true, continuous: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!voice.needsGestureToArm || quietMode) return;
-    const arm = () => voice.startListening({ silent: true, continuous: true });
-    window.addEventListener('pointerdown', arm, { once: true });
-    window.addEventListener('keydown', arm, { once: true });
-    return () => {
-      window.removeEventListener('pointerdown', arm);
-      window.removeEventListener('keydown', arm);
-    };
-  }, [voice, quietMode]);
+    if (quietMode && voice.listening) {
+      voice.stopListening();
+    }
+  }, [quietMode, voice]);
 
   const isEnabled = (id: CommandId) => commands.find((c) => c.id === id)?.enabled ?? true;
   const waveActive = voice.listening || simulatingWake || (!quietMode && tts.speaking);
@@ -135,28 +125,28 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
 
   const handleGiantMic = () => {
     if (voice.errorMessage) voice.clearError();
-    if (!quietMode && !voice.listening) {
+    if (!quietMode && voice.supported && !voice.listening) {
       voice.startListening({ silent: false, continuous: true });
     }
     onWakeAbi();
   };
 
   const pillLabel = quietMode
-    ? 'Quiet Mode · One-tap visual controls active'
+    ? 'Quiet Mode · One-tap buttons & typing ready'
     : voice.errorMessage
       ? voice.errorMessage
       : voice.listening && voice.interimTranscript
         ? `Hearing: "${voice.interimTranscript}"`
-        : voice.listening || simulatingWake
-          ? `Listening for 'Hey, ABI!'...`
-          : statusText;
+        : voice.listening
+          ? `Listening for "Hey, ABI!" or a study command...`
+          : !voice.supported
+            ? 'Tap any button or type a command below to guide ABI!'
+            : statusText;
 
   const pillTone =
-    voice.errorMessage || statusTone === 'warn'
-      ? 'warn'
-      : quietMode || voice.listening || isAwake || statusTone === 'active'
-        ? 'active'
-        : '';
+    quietMode || voice.listening || isAwake || statusTone === 'active' || Boolean(voice.errorMessage)
+      ? 'active'
+      : '';
 
   return (
     <section className="home-stage" aria-label="Voice and One-Tap Visual Controls">
@@ -184,7 +174,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
         </button>
       </div>
 
-      {/* Live Audio Waveform Bars */}
+      {/* Live Audio Waveform Bars + Interim Speech Caption */}
       <div
         className={`audio-wave-stage ${waveActive ? 'active' : ''}`}
         role="img"
@@ -198,6 +188,21 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
           />
         ))}
       </div>
+
+      {voice.listening && voice.interimTranscript && (
+        <div
+          style={{
+            fontSize: 13.5,
+            fontWeight: 600,
+            color: '#0F766E',
+            marginTop: -8,
+            maxWidth: 460,
+          }}
+          aria-live="polite"
+        >
+          &ldquo;{voice.interimTranscript}&rdquo;
+        </div>
+      )}
 
       {/* Spoken / Visual Response Card + Guided "Proceed?" Loop */}
       {isAwake && (
@@ -373,7 +378,7 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
             className="typed-fallback-input"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
-            placeholder="Say or type: 'Open study', 'Read aloud', 'Export PDF'..."
+            placeholder="Type or simulate: 'Hey, ABI! read aloud', 'Export PDF'..."
             aria-label="Type a voice command"
           />
           <button

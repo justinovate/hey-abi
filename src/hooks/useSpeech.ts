@@ -19,6 +19,7 @@ interface SpeechRecognitionEventLike {
 interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives?: number;
   lang: string;
   onstart: (() => void) | null;
   onend: (() => void) | null;
@@ -26,11 +27,12 @@ interface SpeechRecognitionLike {
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+export function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
   const win = window as unknown as {
     SpeechRecognition?: SpeechRecognitionCtor;
@@ -39,7 +41,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
-/** Gentle, low-sensory Web Audio harmonic chime (soft C5 -> G5 bell) */
+/** Gentle, low-sensory Web Audio harmonic chime (soft C5 -> E5 -> G5 bell) */
 export function playGentleChime(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -52,9 +54,9 @@ export function playGentleChime(): void {
     const now = ctx.currentTime;
 
     const notes = [
-      { freq: 523.25, start: 0, dur: 0.28 }, // C5
-      { freq: 659.25, start: 0.11, dur: 0.34 }, // E5
-      { freq: 783.99, start: 0.22, dur: 0.45 }, // G5
+      { freq: 523.25, start: 0, dur: 0.28 },
+      { freq: 659.25, start: 0.11, dur: 0.34 },
+      { freq: 783.99, start: 0.22, dur: 0.45 },
     ];
 
     notes.forEach(({ freq, start, dur }) => {
@@ -94,8 +96,8 @@ export function playCorrectAnswerChime(): void {
     const now = ctx.currentTime;
 
     const tones = [
-      { freq: 587.33, start: 0, dur: 0.32 }, // D5
-      { freq: 880.0, start: 0.13, dur: 0.46 }, // A5 (calm open fifth)
+      { freq: 587.33, start: 0, dur: 0.32 },
+      { freq: 880.0, start: 0.13, dur: 0.46 },
     ];
 
     tones.forEach(({ freq, start, dur }) => {
@@ -134,32 +136,49 @@ export function playCorrectAnswerChime(): void {
   }
 }
 
-export function isWakeWordOnly(utterance: string): boolean {
-  const normalized = utterance
+/** Normalize speech transcripts: lowercase, strip punctuation, collapse extra spaces */
+export function normalizeSpeechText(utterance: string): string {
+  return utterance
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return /^(hey|hi|hello|ok|okay)?\s*a+b+[iy]+(\s+there|\s+please)?$/i.test(normalized);
+}
+
+/**
+ * Matches phonetic & spelling variants of "ABI":
+ * "abi", "abby", "abbie", "abbey", "avi", "avy", "abie", "a b i"
+ */
+const ABI_PHONETIC = '(?:a\\s+b\\s+i|a+[bv]+(?:ie|ey|[iy]+))';
+const WAKE_ONLY_REGEX = new RegExp(
+  `^(?:(?:hey|hi|hello|ok|okay|yo)\\s+)?${ABI_PHONETIC}(?:\\s+(?:there|please))?$`,
+  'i'
+);
+const WAKE_PREFIX_REGEX = new RegExp(
+  `^(?:(?:hey|hi|hello|ok|okay|yo)\\s+)?${ABI_PHONETIC}\\b\\s*`,
+  'i'
+);
+
+export function isWakeWordOnly(utterance: string): boolean {
+  const normalized = normalizeSpeechText(utterance);
+  if (!normalized) return false;
+  return WAKE_ONLY_REGEX.test(normalized);
+}
+
+export function stripWakePrefix(utterance: string): string {
+  const normalized = normalizeSpeechText(utterance);
+  return normalized.replace(WAKE_PREFIX_REGEX, '').trim();
 }
 
 export function isProceedIntent(utterance: string): boolean {
-  const normalized = utterance
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return /\b(yes|yeah|yep|sure|okay|ok|proceed|next|continue|go\s*ahead|let'?s\s*go|ready|sige|oo)\b/i.test(
+  const normalized = stripWakePrefix(utterance) || normalizeSpeechText(utterance);
+  return /\b(yes|yeah|yep|sure|okay|ok|proceed|next|continue|go\s*ahead|lets\s*go|ready|sige|oo)\b/i.test(
     normalized
   );
 }
 
 export function isStayIntent(utterance: string): boolean {
-  const normalized = utterance
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const normalized = stripWakePrefix(utterance) || normalizeSpeechText(utterance);
   return /\b(stay|stay\s*here|pause|wait|hold\s*on|not\s*yet|later|sandali|teka)\b/i.test(
     normalized
   );
@@ -169,55 +188,71 @@ export function matchCommandFromUtterance(
   utterance: string,
   commands: VoiceCommandConfig[]
 ): { command: VoiceCommandConfig | null; disabledMatch: VoiceCommandConfig | null } {
-  const normalized = utterance
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
+  const normalized = normalizeSpeechText(utterance);
   if (!normalized) return { command: null, disabledMatch: null };
 
-  const withoutWake = normalized
-    .replace(/^(hey|hi|hello|ok|okay)\s+a+b+[iy]+\s*/i, '')
-    .replace(/^abi\s+/i, '')
-    .trim();
+  const withoutWake = stripWakePrefix(normalized);
+  const candidate = withoutWake || normalized;
 
-  // 1. Exact or substring match against user-customized triggers first
+  // 1. Exact or substring match against customizable VoiceCommandConfig triggers first
+  //    (longest trigger wins when multiple phrases overlap)
+  let bestEnabled: { cmd: VoiceCommandConfig; score: number } | null = null;
+  let bestDisabled: { cmd: VoiceCommandConfig; score: number } | null = null;
+
   for (const cmd of commands) {
     for (const rawTrigger of cmd.triggers) {
-      const t = rawTrigger
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const t = normalizeSpeechText(rawTrigger);
       if (!t) continue;
-      const tNoWake = t.replace(/^(hey|hi|ok|okay)\s+a+b+[iy]+\s*/i, '').trim();
-      if (
+      const tNoWake = stripWakePrefix(t);
+      const matched =
+        normalized === t ||
+        candidate === t ||
         normalized.includes(t) ||
-        (tNoWake.length >= 4 && (normalized.includes(tNoWake) || withoutWake.includes(tNoWake)))
-      ) {
-        return cmd.enabled
-          ? { command: cmd, disabledMatch: null }
-          : { command: null, disabledMatch: cmd };
+        (tNoWake.length >= 3 && (candidate === tNoWake || candidate.includes(tNoWake)));
+
+      if (matched) {
+        const score = Math.max(t.length, tNoWake.length);
+        if (cmd.enabled) {
+          if (!bestEnabled || score > bestEnabled.score) {
+            bestEnabled = { cmd, score };
+          }
+        } else if (!bestDisabled || score > bestDisabled.score) {
+          bestDisabled = { cmd, score };
+        }
       }
     }
   }
 
-  // 2. Fallback keyword intent matching for canonical CommandId commands
+  if (bestEnabled) return { command: bestEnabled.cmd, disabledMatch: null };
+  if (bestDisabled) return { command: null, disabledMatch: bestDisabled.cmd };
+
+  // 2. Forgiving fallback keyword intent matching for canonical CommandId commands
   const intentRules: Array<{ id: CommandId; regex: RegExp }> = [
-    { id: 'export_pdf', regex: /\b(export|save|make|create|download)\s+.*pdf\b/i },
-    { id: 'export_pptx', regex: /\b(export|save|make|create|download)\s+.*(pptx|ppt|slides|powerpoint)\b/i },
-    { id: 'export_docx', regex: /\b(export|save|make|create|download)\s+.*(docx|doc|word)\b/i },
+    { id: 'export_pdf', regex: /\b(export|save|make|create|download|generate)\b.*\bpdf\b|\bpdf\s*(pack|file|export)\b/i },
+    {
+      id: 'export_pptx',
+      regex: /\b(export|save|make|create|download|generate)\b.*\b(pptx|ppt|slides|powerpoint|deck)\b|\b(pptx|slides)\s*(pack|export)\b/i,
+    },
+    {
+      id: 'export_docx',
+      regex: /\b(export|save|make|create|download|generate)\b.*\b(docx|doc|word|document)\b|\bdocx\s*(pack|guide|export)\b/i,
+    },
     {
       id: 'open_schedule',
-      regex: /\b(open\s*schedule|schedule|reminder|calendar|canvas|notion|apple\s*reminder|learning\s*curve|drive|sync|plan|day\s*1|day\s*3|day\s*7|day\s*14)\b/i,
+      regex: /\b(open\s*schedule|schedule|reminder|calendar|canvas|notion|apple\s*reminder|learning\s*curve|drive|sync|study\s*plan|day\s*1|day\s*3|day\s*7|day\s*14)\b/i,
     },
-    { id: 'open_study', regex: /\b(open\s*study|upload|study\s*cards|chunk|notes|read\s*and\s*chunk)\b/i },
-    { id: 'read_aloud', regex: /\b(read\s*aloud|read|speak|listen|summary|basahin)\b/i },
+    {
+      id: 'open_study',
+      regex: /\b(open\s*study|upload|study\s*cards|read\s*and\s*chunk|chunk|my\s*notes)\b/i,
+    },
+    {
+      id: 'read_aloud',
+      regex: /\b(read\s*aloud|read\s*summary|read\s*my\s*notes|read\s*cards|listen|speak|basahin)\b/i,
+    },
   ];
 
   for (const rule of intentRules) {
-    if (rule.regex.test(withoutWake || normalized)) {
+    if (rule.regex.test(candidate)) {
       const cmd = commands.find((c) => c.id === rule.id) || null;
       if (cmd) {
         return cmd.enabled
@@ -230,6 +265,8 @@ export function matchCommandFromUtterance(
   return { command: null, disabledMatch: null };
 }
 
+const FATAL_SPEECH_ERRORS = new Set(['not-allowed', 'service-not-allowed', 'audio-capture']);
+
 export function useVoiceRecognition(onFinalTranscript: (transcript: string) => void) {
   const [supported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()));
   const [listening, setListening] = useState(false);
@@ -239,124 +276,178 @@ export function useVoiceRecognition(onFinalTranscript: (transcript: string) => v
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const keepAliveRef = useRef(false);
+  const isActiveRef = useRef(false);
+  const isStartingRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
   const callbackRef = useRef(onFinalTranscript);
 
   useEffect(() => {
     callbackRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
 
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
   const stopListening = useCallback(() => {
     keepAliveRef.current = false;
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore
+    isStartingRef.current = false;
+    isActiveRef.current = false;
+    clearRestartTimer();
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {
+        // ignore already-stopped errors
+      }
     }
     setListening(false);
     setInterimTranscript('');
-  }, []);
+  }, [clearRestartTimer]);
 
-  const startListening = useCallback((options?: { silent?: boolean; continuous?: boolean }) => {
-    const silent = options?.silent ?? false;
-    const continuous = options?.continuous ?? true;
-    const Ctor = getSpeechRecognitionCtor();
-
-    if (!Ctor) {
-      if (!silent) {
-        setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
+  const launchInstance = useCallback(
+    (continuous: boolean, silent: boolean) => {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) {
+        keepAliveRef.current = false;
+        isStartingRef.current = false;
+        isActiveRef.current = false;
+        if (!silent) {
+          setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
+        }
+        return;
       }
-      return;
-    }
 
-    if (recognitionRef.current && listening) return;
+      if (isActiveRef.current || isStartingRef.current) return;
+      clearRestartTimer();
+      isStartingRef.current = true;
 
-    setErrorMessage(null);
-    setNeedsGestureToArm(false);
-    keepAliveRef.current = continuous;
+      try {
+        const recognition = new Ctor();
+        recognition.continuous = continuous;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        recognition.lang = 'en-US';
 
-    try {
-      const recognition = new Ctor();
-      recognition.continuous = continuous;
-      recognition.interimResults = true;
-      recognition.lang = 'en-US';
+        recognition.onstart = () => {
+          isStartingRef.current = false;
+          isActiveRef.current = true;
+          setListening(true);
+          setNeedsGestureToArm(false);
+          setErrorMessage(null);
+        };
 
-      recognition.onstart = () => {
-        setListening(true);
-        setNeedsGestureToArm(false);
-      };
-
-      recognition.onresult = (event) => {
-        let interim = '';
-        let finalText = '';
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const piece = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            finalText += piece;
-          } else {
-            interim += piece;
-          }
-        }
-        setInterimTranscript(interim || finalText);
-        if (finalText.trim()) {
-          callbackRef.current(finalText.trim());
-        }
-      };
-
-      recognition.onerror = (event) => {
-        setListening(false);
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          keepAliveRef.current = false;
-          if (silent) {
-            setNeedsGestureToArm(true);
-          } else {
-            setErrorMessage('One-tap Proceed and study buttons are ready right here — tap anytime!');
-          }
-        } else if (event.error === 'no-speech') {
-          // Calmly stay ready
-        } else if (event.error !== 'aborted' && !silent) {
-          setErrorMessage('Voice paused for a moment — tap Proceed or any button to keep going!');
-        }
-      };
-
-      recognition.onend = () => {
-        setListening(false);
-        if (keepAliveRef.current) {
-          setTimeout(() => {
-            if (keepAliveRef.current) {
-              try {
-                recognition.start();
-              } catch {
-                keepAliveRef.current = false;
-                setNeedsGestureToArm(true);
-              }
+        recognition.onresult = (event) => {
+          let interim = '';
+          let finalText = '';
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            const piece = event.results[i][0]?.transcript || '';
+            if (event.results[i].isFinal) {
+              finalText += piece;
+            } else {
+              interim += piece;
             }
-          }, 350);
-        }
-      };
+          }
+          const liveDisplay = (finalText || interim).trim();
+          if (liveDisplay) {
+            setInterimTranscript(liveDisplay);
+          }
+          if (finalText.trim()) {
+            callbackRef.current(finalText.trim());
+            // Clear interim caption gently once handled
+            setInterimTranscript('');
+          }
+        };
 
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
-      setListening(false);
-      keepAliveRef.current = false;
-      if (silent) {
-        setNeedsGestureToArm(true);
-      } else {
-        setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
+        recognition.onerror = (event) => {
+          isStartingRef.current = false;
+          isActiveRef.current = false;
+          setListening(false);
+          const code = event?.error || '';
+
+          if (FATAL_SPEECH_ERRORS.has(code)) {
+            keepAliveRef.current = false;
+            clearRestartTimer();
+            setNeedsGestureToArm(code === 'not-allowed' || code === 'service-not-allowed');
+            setErrorMessage(
+              'Voice is taking a breather — use the one-tap buttons or type a command right below!'
+            );
+            return;
+          }
+
+          if (code === 'no-speech' || code === 'aborted') {
+            // Stay calm; onend will safely restart if keepAliveRef is still true
+            return;
+          }
+
+          if (!silent) {
+            setErrorMessage(
+              'Ambient noise paused voice listening — tap the mic again or pick any button below!'
+            );
+          }
+        };
+
+        recognition.onend = () => {
+          isStartingRef.current = false;
+          isActiveRef.current = false;
+          setListening(false);
+          if (recognitionRef.current === recognition) {
+            recognitionRef.current = null;
+          }
+
+          // Safe, non-overlapping restart only when explicitly kept alive
+          if (keepAliveRef.current) {
+            clearRestartTimer();
+            restartTimerRef.current = window.setTimeout(() => {
+              restartTimerRef.current = null;
+              if (keepAliveRef.current && !isActiveRef.current && !isStartingRef.current) {
+                launchInstance(continuous, true);
+              }
+            }, 420);
+          }
+        };
+
+        recognitionRef.current = recognition;
+        recognition.start();
+      } catch {
+        isStartingRef.current = false;
+        isActiveRef.current = false;
+        keepAliveRef.current = false;
+        setListening(false);
+        if (!silent) {
+          setErrorMessage('One-tap buttons and typing are ready right here so we can keep moving!');
+        }
       }
-    }
-  }, [listening]);
+    },
+    [clearRestartTimer]
+  );
+
+  const startListening = useCallback(
+    (options?: { silent?: boolean; continuous?: boolean }) => {
+      const silent = options?.silent ?? false;
+      const continuous = options?.continuous ?? true;
+      setErrorMessage(null);
+      setNeedsGestureToArm(false);
+      keepAliveRef.current = continuous;
+      launchInstance(continuous, silent);
+    },
+    [launchInstance]
+  );
 
   useEffect(() => {
     return () => {
-      keepAliveRef.current = false;
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
+      stopListening();
     };
-  }, []);
+  }, [stopListening]);
 
   return {
     supported,
@@ -370,8 +461,12 @@ export function useVoiceRecognition(onFinalTranscript: (transcript: string) => v
   };
 }
 
-/** Real-time Web Audio API AnalyserNode bars with smooth reactive fallback */
-export function useLiveAudioWaveform(micActive: boolean, reactiveFallback: boolean, barCount = 15): number[] {
+/** Real-time Web Audio API AnalyserNode bars with mobile-safe smooth reactive fallback */
+export function useLiveAudioWaveform(
+  micActive: boolean,
+  reactiveFallback: boolean,
+  barCount = 15
+): number[] {
   const [levels, setLevels] = useState<number[]>(() => Array(barCount).fill(0.16));
 
   useEffect(() => {
@@ -400,8 +495,17 @@ export function useLiveAudioWaveform(micActive: boolean, reactiveFallback: boole
       rafId = requestAnimationFrame(tick);
     };
 
+    const isMobileDevice =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
     const startMicAnalyser = async () => {
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      // On mobile browsers, avoid opening a second getUserMedia audio stream while SpeechRecognition
+      // holds the hardware mic so SpeechRecognition never drops with audio-capture.
+      if (
+        isMobileDevice ||
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
         runFallbackLoop();
         return;
       }
@@ -431,7 +535,10 @@ export function useLiveAudioWaveform(micActive: boolean, reactiveFallback: boole
           analyser.getByteFrequencyData(dataArray as Uint8Array<ArrayBuffer>);
           const phase = t / 320;
           const next = Array.from({ length: barCount }, (_, i) => {
-            const bin = Math.min(dataArray!.length - 1, Math.floor((i / barCount) * (dataArray!.length * 0.7)));
+            const bin = Math.min(
+              dataArray!.length - 1,
+              Math.floor((i / barCount) * (dataArray!.length * 0.7))
+            );
             const amp = dataArray![bin] / 255;
             const centerWeight = 1 - Math.abs(i - (barCount - 1) / 2) / (barCount * 0.75);
             const subtleIdle = 0.16 + 0.08 * Math.sin(phase + i * 0.6) * centerWeight;
