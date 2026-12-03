@@ -81,6 +81,8 @@ interface AppShellChromeProps {
   onChangeSettings: (next: AccessibilitySettings) => void;
   onResetSettings: () => void;
   engineLabel: string;
+  isLiveAi: boolean;
+  isLiveSync: boolean;
   serverHasKey: boolean;
   serverReachable: boolean;
   serverModel: string;
@@ -91,6 +93,7 @@ interface AppShellChromeProps {
   driveConfig: DriveConfig;
   onChangeDriveConfig: (next: DriveConfig) => void;
   onClearActiveCourse: () => void;
+  openAiSyncTick?: number;
 }
 
 export const AppShellChrome: React.FC<AppShellChromeProps> = ({
@@ -104,6 +107,8 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
   onChangeSettings,
   onResetSettings,
   engineLabel,
+  isLiveAi,
+  isLiveSync,
   serverHasKey,
   serverReachable,
   serverModel,
@@ -114,6 +119,7 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
   driveConfig,
   onChangeDriveConfig,
   onClearActiveCourse,
+  openAiSyncTick = 0,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [comfortOpen, setComfortOpen] = useState(false);
@@ -122,6 +128,14 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
   const [newCourseCode, setNewCourseCode] = useState('');
   const [newCourseName, setNewCourseName] = useState('');
   const comfortWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (openAiSyncTick > 0) {
+      setComfortOpen(false);
+      setDrawerOpen(true);
+      setShowConnections(true);
+    }
+  }, [openAiSyncTick]);
 
   const activeCourse = courses.find((c) => c.id === activeCourseId) || courses[0];
 
@@ -544,9 +558,11 @@ export const AppShellChrome: React.FC<AppShellChromeProps> = ({
 
           {showConnections && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 2px' }}>
-              <div style={{ fontSize: 11.5, color: '#475569' }}>
-                Backend: <strong>{serverReachable ? 'Live' : 'Local'}</strong>
-                {serverHasKey ? ` · ${serverModel}` : ' · Fallback Ready'}
+              <div style={{ fontSize: 11.5, color: '#475569', lineHeight: 1.5 }}>
+                AI: <strong>{isLiveAi ? `Live (${serverModel})` : 'Local Fallback'}</strong>
+                <br />
+                Sync: <strong>{isLiveSync ? 'Live Cloud Sync' : 'Local Mirror & Export'}</strong>
+                {serverReachable && !serverHasKey && !isLiveAi ? ' · API Ready' : ''}
               </div>
 
               <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>

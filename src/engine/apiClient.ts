@@ -15,10 +15,26 @@ export interface BackendHealth {
   driveFolderName: string;
 }
 
+async function fetchJsonWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function fetchBackendHealth(): Promise<BackendHealth> {
   try {
-    const res = await fetch('/api/health');
+    const res = await fetchJsonWithTimeout('/api/health', { method: 'GET' }, 4500);
     if (!res.ok) throw new Error('Health check failed');
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) throw new Error('Non-JSON health response');
     const data = await res.json();
     return {
       reachable: true,
@@ -62,21 +78,27 @@ export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<Ana
   }
 
   try {
-    const res = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: text.trim() || file?.extractedText || '',
-        attachment:
-          file && file.base64 && (file.kind === 'image' || file.kind === 'pdf')
-            ? { base64: file.base64, mimeType: file.mimeType, name: file.name }
-            : null,
-        focusAction,
-        ephemeralApiKey: ephemeralApiKey.trim() || undefined,
-      }),
-    });
+    const res = await fetchJsonWithTimeout(
+      '/api/analyze',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: text.trim() || file?.extractedText || '',
+          attachment:
+            file && file.base64 && (file.kind === 'image' || file.kind === 'pdf')
+              ? { base64: file.base64, mimeType: file.mimeType, name: file.name }
+              : null,
+          focusAction,
+          ephemeralApiKey: ephemeralApiKey.trim() || undefined,
+        }),
+      },
+      14000
+    );
 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) throw new Error('Non-JSON analyze response');
 
     const data = await res.json();
     if (!data.useFallback && data.result) {

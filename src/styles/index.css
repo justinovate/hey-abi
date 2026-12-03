@@ -1449,6 +1449,56 @@ a {
   transition-duration: 0.01ms !important;
 }
 
+/* Non-Intrusive Demo Mode Status Bar (Live AI vs Local Fallback) */
+.demo-status-bar {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 6px 14px 20px;
+  margin-top: auto;
+}
+
+.demo-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--teal-border-strong);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.demo-status-pill:hover {
+  background: var(--bg-teal-soft);
+  border-color: var(--teal-primary);
+  color: var(--teal-hover);
+}
+
+.demo-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #64748b;
+}
+
+.demo-status-dot.live {
+  background: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+}
+
+.demo-status-sep {
+  color: #cbd5e1;
+  font-weight: 400;
+}
+
 /* Mobile-first viewport tuning (375px-430px) */
 @media (max-width: 640px) {
   .top-header-inner {

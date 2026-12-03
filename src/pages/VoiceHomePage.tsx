@@ -58,6 +58,7 @@ interface VoiceHomePageProps {
   onExecuteCommand: (id: CommandId) => void;
   onNavigate: (route: AppRoute) => void;
   onTypedUtterance: (text: string) => void;
+  initialShowCustomize?: boolean;
 }
 
 export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
@@ -81,9 +82,16 @@ export const VoiceHomePage: React.FC<VoiceHomePageProps> = ({
   onExecuteCommand,
   onNavigate,
   onTypedUtterance,
+  initialShowCustomize = false,
 }) => {
   const [typed, setTyped] = useState('');
-  const [showCustomize, setShowCustomize] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(initialShowCustomize);
+
+  useEffect(() => {
+    if (initialShowCustomize) {
+      setShowCustomize(true);
+    }
+  }, [initialShowCustomize]);
 
   useEffect(() => {
     if (!voice.supported || quietMode) return;

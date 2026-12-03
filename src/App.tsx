@@ -34,19 +34,38 @@ const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v4';
 const WORKSPACES_STORAGE_KEY = 'hey_abi_workspaces_v1';
 const VALID_ROUTES: AppRoute[] = ['/', '/study', '/quiz', '/plan'];
 
+const ROUTE_ALIASES: Record<string, AppRoute> = {
+  '/read': '/study',
+  '/upload': '/study',
+  '/notes': '/study',
+  '/sync': '/plan',
+  '/schedule': '/plan',
+  '/commands': '/',
+  '/voice': '/',
+};
+
 const BASE_PREFIX = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
 
-function parseRoute(pathname: string, hash = ''): AppRoute {
+function normalizePath(pathname: string, hash = ''): string {
   if (hash && hash.startsWith('#/')) {
-    const hashRoute = hash.slice(1).replace(/\/+$/, '') || '/';
-    if (VALID_ROUTES.includes(hashRoute as AppRoute)) return hashRoute as AppRoute;
+    return hash.slice(1).replace(/\/+$/, '') || '/';
   }
   const stripped =
     BASE_PREFIX && pathname.startsWith(BASE_PREFIX)
       ? pathname.slice(BASE_PREFIX.length) || '/'
       : pathname;
-  const clean = stripped.replace(/\/+$/, '') || '/';
-  return (VALID_ROUTES.includes(clean as AppRoute) ? clean : '/') as AppRoute;
+  return (stripped.replace(/\/+$/, '') || '/').toLowerCase();
+}
+
+export function parseRoute(pathname: string, hash = ''): AppRoute {
+  const clean = normalizePath(pathname, hash);
+  if (VALID_ROUTES.includes(clean as AppRoute)) return clean as AppRoute;
+  if (clean in ROUTE_ALIASES) return ROUTE_ALIASES[clean];
+  return '/';
+}
+
+function isCommandsRoute(pathname: string, hash = ''): boolean {
+  return normalizePath(pathname, hash) === '/commands';
 }
 
 const DEFAULT_A11Y: AccessibilitySettings = {
@@ -130,6 +149,10 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     parseRoute(window.location.pathname, window.location.hash)
   );
+  const [openCommandsOnLoad, setOpenCommandsOnLoad] = useState<boolean>(() =>
+    isCommandsRoute(window.location.pathname, window.location.hash)
+  );
+  const [openAiSyncTick, setOpenAiSyncTick] = useState(0);
   const [a11y, setA11y] = useState<AccessibilitySettings>(loadSavedA11y);
   const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadSavedCommands);
 
@@ -193,7 +216,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPopState = () => setRoute(parseRoute(window.location.pathname, window.location.hash));
+    const onPopState = () => {
+      setRoute(parseRoute(window.location.pathname, window.location.hash));
+      setOpenCommandsOnLoad(isCommandsRoute(window.location.pathname, window.location.hash));
+    };
     window.addEventListener('popstate', onPopState);
     window.addEventListener('hashchange', onPopState);
     return () => {
@@ -485,8 +511,11 @@ export default function App() {
     setStatus(`Cleared ${activeCourse.code} workspace.`, 'idle');
   };
 
-  const isGeminiActive = !forceOffline && (health.geminiConfigured || Boolean(ephemeralApiKey.trim()));
-  const engineLabel = forceOffline ? 'Offline' : isGeminiActive ? 'Gemini' : 'Offline';
+  const isLiveAi = !forceOffline && (health.geminiConfigured || Boolean(ephemeralApiKey.trim()));
+  const isLiveSync =
+    health.driveConfigured ||
+    Boolean(driveConfig.accessToken.trim() || driveConfig.webhookUrl.trim());
+  const engineLabel = isLiveAi ? 'Live AI' : 'Local Fallback';
 
   return (
     <div className="app-shell" data-quiet-mode={a11y.quietMode ? 'true' : 'false'}>
@@ -507,6 +536,8 @@ export default function App() {
         }}
         onResetSettings={() => setA11y(DEFAULT_A11Y)}
         engineLabel={engineLabel}
+        isLiveAi={isLiveAi}
+        isLiveSync={isLiveSync}
         serverHasKey={health.geminiConfigured}
         serverReachable={health.reachable}
         serverModel={health.model}
@@ -517,6 +548,7 @@ export default function App() {
         driveConfig={driveConfig}
         onChangeDriveConfig={setDriveConfig}
         onClearActiveCourse={handleClearActiveCourse}
+        openAiSyncTick={openAiSyncTick}
       />
 
       <main className="page-canvas" id="page-main">
@@ -556,6 +588,7 @@ export default function App() {
             onExecuteCommand={(id) => void executeCommand(id, false)}
             onNavigate={navigate}
             onTypedUtterance={(text) => handleUtterance(text, false)}
+            initialShowCustomize={openCommandsOnLoad}
           />
         )}
 
@@ -671,6 +704,25 @@ export default function App() {
           />
         )}
       </main>
+
+      <footer className="demo-status-bar" aria-label="Engine and sync mode status">
+        <button
+          type="button"
+          className="demo-status-pill"
+          onClick={() => setOpenAiSyncTick((n) => n + 1)}
+          title="Tap to inspect or toggle AI & Sync mode"
+        >
+          <span
+            className={`demo-status-dot ${isLiveAi ? 'live' : ''}`}
+            aria-hidden="true"
+          />
+          <span>{isLiveAi ? 'Live AI' : 'Local Fallback'}</span>
+          <span className="demo-status-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>{isLiveSync ? 'Live Sync' : 'Local Sync'}</span>
+        </button>
+      </footer>
     </div>
   );
 }
