@@ -10,7 +10,20 @@ import {
   ExportFormat,
   VoiceCommandConfig,
 } from './types/abi';
-import { DEFAULT_COMMANDS, DEFAULT_DRIVE_FOLDER_NAME } from './data/commands';
+import {
+  ABI_STORAGE_KEYS,
+  createConfirmedActionLog,
+  DEFAULT_ACCESSIBILITY_SETTINGS,
+  DEFAULT_DRIVE_CONFIG,
+  DEFAULT_DRIVE_FOLDER_NAME,
+  DEFAULT_EXPORT_FORMAT,
+  DEFAULT_VOICE_COMMANDS,
+  loadAccessibilitySettings,
+  loadVoiceCommands,
+  saveAccessibilitySettings,
+  saveVoiceCommands,
+  stripAttachedFileBinary,
+} from './types/abiDefaults';
 import { analyzeStudyMaterial, BackendHealth, fetchBackendHealth } from './engine/apiClient';
 import {
   isProceedIntent,
@@ -33,9 +46,6 @@ import { CourseStudyPage } from './pages/CourseStudyPage';
 import { CourseQuizPage } from './pages/CourseQuizPage';
 import { LearningPlanSyncPage } from './pages/LearningPlanSyncPage';
 
-const A11Y_STORAGE_KEY = 'hey_abi_a11y_v5';
-const COMMANDS_STORAGE_KEY = 'hey_abi_commands_v5';
-const WORKSPACES_STORAGE_KEY = 'hey_abi_workspaces_v2';
 const VALID_ROUTES: AppRoute[] = ['/', '/study', '/quiz', '/plan'];
 
 const ROUTE_ALIASES: Record<string, AppRoute> = {
@@ -72,70 +82,9 @@ function isCommandsRoute(pathname: string, hash = ''): boolean {
   return normalizePath(pathname, hash) === '/commands';
 }
 
-const DEFAULT_A11Y: AccessibilitySettings = {
-  fontPreset: 'sans',
-  fontSize: 'medium',
-  lineHeight: 'relaxed',
-  letterSpacing: 'normal',
-  calmReadingMode: false,
-  theme: 'sunlit',
-  quietMode: false,
-  soundEffects: true,
-};
-
-function loadSavedA11y(): AccessibilitySettings {
-  try {
-    const raw = localStorage.getItem(A11Y_STORAGE_KEY);
-    if (!raw) return DEFAULT_A11Y;
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_A11Y,
-      ...parsed,
-      fontPreset: ['sans', 'wide', 'mono'].includes(parsed.fontPreset)
-        ? parsed.fontPreset
-        : DEFAULT_A11Y.fontPreset,
-      fontSize: ['small', 'medium', 'large'].includes(parsed.fontSize)
-        ? parsed.fontSize
-        : DEFAULT_A11Y.fontSize,
-      lineHeight: ['standard', 'relaxed', 'airy'].includes(parsed.lineHeight)
-        ? parsed.lineHeight
-        : DEFAULT_A11Y.lineHeight,
-      letterSpacing: ['normal', 'comfortable', 'wide'].includes(parsed.letterSpacing)
-        ? parsed.letterSpacing
-        : DEFAULT_A11Y.letterSpacing,
-      theme: parsed.theme === 'dark' ? 'dark' : 'sunlit',
-    };
-  } catch {
-    return DEFAULT_A11Y;
-  }
-}
-
-function loadSavedCommands(): VoiceCommandConfig[] {
-  try {
-    const raw = localStorage.getItem(COMMANDS_STORAGE_KEY);
-    if (!raw) return DEFAULT_COMMANDS;
-    const parsed = JSON.parse(raw) as VoiceCommandConfig[];
-    if (!Array.isArray(parsed)) return DEFAULT_COMMANDS;
-    return DEFAULT_COMMANDS.map((def) => {
-      const saved = parsed.find((p) => p.id === def.id);
-      if (!saved) return def;
-      return {
-        ...def,
-        enabled: typeof saved.enabled === 'boolean' ? saved.enabled : def.enabled,
-        triggers:
-          Array.isArray(saved.triggers) && saved.triggers.length > 0
-            ? saved.triggers
-            : def.triggers,
-      };
-    });
-  } catch {
-    return DEFAULT_COMMANDS;
-  }
-}
-
 function loadInitialCourses(): CourseWorkspace[] {
   try {
-    const raw = localStorage.getItem(WORKSPACES_STORAGE_KEY);
+    const raw = localStorage.getItem(ABI_STORAGE_KEYS.workspaces);
     if (raw) {
       const saved = JSON.parse(raw) as CourseWorkspace[];
       if (Array.isArray(saved) && saved.length > 0) {
@@ -178,9 +127,11 @@ export default function App() {
     isCommandsRoute(window.location.pathname, window.location.hash)
   );
   const [openAiSyncTick, setOpenAiSyncTick] = useState(0);
-  const [pendingExportFormat, setPendingExportFormat] = useState<ExportFormat>('pdf');
-  const [a11y, setA11y] = useState<AccessibilitySettings>(loadSavedA11y);
-  const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadSavedCommands);
+  const [pendingExportFormat, setPendingExportFormat] = useState<ExportFormat>(
+    DEFAULT_EXPORT_FORMAT
+  );
+  const [a11y, setA11y] = useState<AccessibilitySettings>(loadAccessibilitySettings);
+  const [commands, setCommands] = useState<VoiceCommandConfig[]>(loadVoiceCommands);
 
   // Isolated course workspaces (zero preloaded study text)
   const [courses, setCourses] = useState<CourseWorkspace[]>(loadInitialCourses);
@@ -189,12 +140,7 @@ export default function App() {
   const activeCourse = courses.find((c) => c.id === activeCourseId) || courses[0];
 
   // Engine & Sync config
-  const [driveConfig, setDriveConfig] = useState<DriveConfig>({
-    folderName: DEFAULT_DRIVE_FOLDER_NAME,
-    folderId: '',
-    accessToken: '',
-    webhookUrl: '',
-  });
+  const [driveConfig, setDriveConfig] = useState<DriveConfig>(() => ({ ...DEFAULT_DRIVE_CONFIG }));
   const [health, setHealth] = useState<BackendHealth>({
     reachable: false,
     geminiConfigured: false,
@@ -255,30 +201,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(A11Y_STORAGE_KEY, JSON.stringify(a11y));
-    } catch {
-      // ignore
-    }
+    saveAccessibilitySettings(a11y);
   }, [a11y]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(COMMANDS_STORAGE_KEY, JSON.stringify(commands));
-    } catch {
-      // ignore
-    }
+    saveVoiceCommands(commands);
   }, [commands]);
 
   useEffect(() => {
     try {
       const light = courses.map((c) => ({
         ...c,
-        attachedFile: c.attachedFile
-          ? { ...c.attachedFile, base64: undefined, dataUrl: undefined }
-          : null,
+        attachedFile: stripAttachedFileBinary(c.attachedFile),
       }));
-      localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(light));
+      localStorage.setItem(ABI_STORAGE_KEYS.workspaces, JSON.stringify(light));
     } catch {
       // ignore storage quota limits
     }
@@ -674,7 +610,7 @@ export default function App() {
           if (next.quietMode && !a11y.quietMode) tts.stop();
           setA11y(next);
         }}
-        onResetSettings={() => setA11y(DEFAULT_A11Y)}
+        onResetSettings={() => setA11y({ ...DEFAULT_ACCESSIBILITY_SETTINGS })}
         engineLabel={engineLabel}
         isLiveAi={isLiveAi}
         isLiveSync={isLiveSync}
@@ -708,7 +644,7 @@ export default function App() {
               )
             }
             onResetCommands={() => {
-              setCommands(DEFAULT_COMMANDS);
+              setCommands(DEFAULT_VOICE_COMMANDS.map((c) => ({ ...c, triggers: [...c.triggers] })));
               setStatus('Default commands restored.', 'active');
             }}
             voice={voice}
@@ -837,17 +773,7 @@ export default function App() {
             onSpeakPrompt={(text) => speakIfAudible([{ id: `plan-${Date.now()}`, text }])}
             onGoHome={() => navigate('/')}
             onRecordSync={(type: ConfirmedActionLog['type'], title: string, method: string) => {
-              const timestamp = new Date().toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              });
-              const entry: ConfirmedActionLog = {
-                id: `${Date.now()}`,
-                type,
-                title,
-                method,
-                timestamp,
-              };
+              const entry = createConfirmedActionLog(type, title, method);
               updateActiveCourse((prev) => ({
                 ...prev,
                 syncLog: [entry, ...prev.syncLog],

@@ -5,7 +5,11 @@ import {
   DriveFileEntry,
 } from '../types/abi';
 import { runDeterministicAnalysis } from './deterministicEngine';
-import { DEFAULT_DRIVE_FOLDER_NAME } from '../data/commands';
+import {
+  createDriveFileEntry,
+  DEFAULT_DRIVE_FOLDER_NAME,
+  normalizeAnalysisResult,
+} from '../types/abiDefaults';
 
 export interface BackendHealth {
   reachable: boolean;
@@ -72,7 +76,7 @@ export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<Ana
 
   if (forceOffline) {
     return {
-      result: runDeterministicAnalysis(text, file),
+      result: normalizeAnalysisResult(runDeterministicAnalysis(text, file)),
       notice: 'Using local study mode so we can keep right moving!',
     };
   }
@@ -103,18 +107,18 @@ export async function analyzeStudyMaterial(options: AnalyzeOptions): Promise<Ana
     const data = await res.json();
     if (!data.useFallback && data.result) {
       return {
-        result: data.result as AbiAnalysisResult,
+        result: normalizeAnalysisResult(data.result as AbiAnalysisResult),
         notice: `Awesome! Your study cards are ready with Gemini (${data.result.model}).`,
       };
     }
 
     return {
-      result: runDeterministicAnalysis(text, file),
+      result: normalizeAnalysisResult(runDeterministicAnalysis(text, file)),
       notice: 'Using local study mode so we can keep right moving!',
     };
   } catch {
     return {
-      result: runDeterministicAnalysis(text, file),
+      result: normalizeAnalysisResult(runDeterministicAnalysis(text, file)),
       notice: 'Using local study mode so we can keep right moving!',
     };
   }
@@ -134,14 +138,16 @@ export async function listDriveFolder(config: DriveConfig): Promise<{
     });
     const data = await res.json();
     const files: DriveFileEntry[] = Array.isArray(data.files)
-      ? data.files.map((f: Record<string, string>) => ({
-          id: f.id || `drive-${Date.now()}`,
-          name: f.name || 'Untitled',
-          mimeType: f.mimeType || 'application/octet-stream',
-          modifiedTime: f.modifiedTime || new Date().toISOString(),
-          webViewLink: f.webViewLink || null,
-          mode: data.mode || 'local-mirror',
-        }))
+      ? data.files.map((f: Record<string, string>) =>
+          createDriveFileEntry({
+            id: f.id,
+            name: f.name || 'Untitled',
+            mimeType: f.mimeType || 'application/octet-stream',
+            modifiedTime: f.modifiedTime,
+            webViewLink: f.webViewLink || null,
+            mode: data.mode || 'local-mirror',
+          })
+        )
       : [];
     return {
       ok: Boolean(data.ok),
@@ -184,14 +190,14 @@ export async function uploadFileToDriveFolder(params: {
       }),
     });
     const data = await res.json();
-    const entry: DriveFileEntry = {
+    const entry: DriveFileEntry = createDriveFileEntry({
       id: data.file?.id || `local-${Date.now()}`,
       name: data.file?.name || params.fileName,
       mimeType: data.file?.mimeType || params.mimeType,
-      modifiedTime: data.file?.modifiedTime || new Date().toISOString(),
+      modifiedTime: data.file?.modifiedTime,
       webViewLink: data.file?.webViewLink || null,
       mode: data.mode || 'local-mirror',
-    };
+    });
     return {
       ok: Boolean(data.ok),
       mode: data.mode || 'local-mirror',
@@ -202,13 +208,12 @@ export async function uploadFileToDriveFolder(params: {
     return {
       ok: true,
       mode: 'local-mirror',
-      file: {
+      file: createDriveFileEntry({
         id: `local-${Date.now()}`,
         name: params.fileName,
         mimeType: params.mimeType,
-        modifiedTime: new Date().toISOString(),
         mode: 'local-mirror',
-      },
+      }),
       notice: `Saved locally for "${params.config.folderName}".`,
     };
   }

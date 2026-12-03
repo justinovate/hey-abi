@@ -7,6 +7,11 @@ import {
   SpacedReviewStage,
 } from '../types/abi';
 import {
+  createLearningSessionPoint,
+  createScheduledStudyItem,
+  SPACED_STAGE_DAY_OFFSETS,
+} from '../types/abiDefaults';
+import {
   buildGoogleCalendarUrl,
   CalendarEventDraft,
   downloadFile,
@@ -25,12 +30,8 @@ function formatShortDate(d: Date): string {
   return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-export const STAGE_DAY_OFFSETS: Record<SpacedReviewStage, 1 | 3 | 7 | 14> = {
-  'Day 1 · Initial': 1,
-  'Day 3 · Reinforce': 3,
-  'Day 7 · Consolidate': 7,
-  'Day 14 · Mastered': 14,
-};
+export const STAGE_DAY_OFFSETS: Record<SpacedReviewStage, 1 | 3 | 7 | 14> =
+  SPACED_STAGE_DAY_OFFSETS;
 
 /** Generate Ebbinghaus Forgetting Curve ScheduledStudyItem[] (Day 1, 3, 7, 14) */
 export function buildScheduledStudyItems(
@@ -70,7 +71,7 @@ export function buildScheduledStudyItems(
     start.setHours(17, 0, 0, 0);
     const end = new Date(start.getTime() + 20 * 60 * 1000);
 
-    return {
+    return createScheduledStudyItem({
       id: `sched-d${item.dayOffset}-${Date.now()}`,
       title: `${item.stage} — ${topicLabel}`,
       startIso: toLocalIso(start),
@@ -80,7 +81,7 @@ export function buildScheduledStudyItems(
       stage: item.stage,
       notes: item.notes,
       completed: false,
-    };
+    });
   });
 }
 
@@ -102,7 +103,7 @@ export function buildLearningCurvePoints(
       40,
       Math.min(100, item.completed ? Math.max(base, recallBoost || base) : base)
     );
-    return {
+    return createLearningSessionPoint({
       id: `curve-${item.id}`,
       topic: topicLabel,
       dateIso: item.startIso,
@@ -110,7 +111,7 @@ export function buildLearningCurvePoints(
       recallScore,
       stage: item.stage,
       chunksCompleted,
-    };
+    });
   });
 }
 
