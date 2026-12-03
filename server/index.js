@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
@@ -12,11 +12,15 @@ import {
   handleDriveList,
   handleDriveUpload,
   handleHealth,
+  isConfiguredSecret,
 } from './abiHandlers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+
+dotenv.config({ path: path.join(ROOT_DIR, '.env.local') });
+dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -39,7 +43,7 @@ if (fs.existsSync(distDir)) {
 }
 
 app.listen(PORT, () => {
-  const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  const hasKey = isConfiguredSecret(process.env.GEMINI_API_KEY);
   console.log(`[Hey, ABI!] Server running on http://localhost:${PORT}`);
   console.log(
     `[Hey, ABI!] Engine: ${hasKey ? `Gemini API (${DEFAULT_MODEL})` : 'Deterministic Local Fallback'}`

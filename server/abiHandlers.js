@@ -187,19 +187,23 @@ async function resolveDriveFolderId(accessToken, folderName, explicitFolderId) {
   return created.id;
 }
 
+export function isConfiguredSecret(val) {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (/^(your_|replace_|placeholder|changeme|example)/i.test(trimmed)) return false;
+  return true;
+}
+
 export function handleHealth(req, res) {
   setApiHeaders(res, 'GET, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const folderName = process.env.GOOGLE_DRIVE_FOLDER_NAME || DEFAULT_DRIVE_FOLDER;
-  const hasServerKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
-  const hasDriveToken = Boolean(
-    process.env.GOOGLE_DRIVE_ACCESS_TOKEN && process.env.GOOGLE_DRIVE_ACCESS_TOKEN.trim()
-  );
-  const hasDriveWebhook = Boolean(
-    process.env.GOOGLE_DRIVE_WEBHOOK_URL && process.env.GOOGLE_DRIVE_WEBHOOK_URL.trim()
-  );
+  const hasServerKey = isConfiguredSecret(process.env.GEMINI_API_KEY);
+  const hasDriveToken = isConfiguredSecret(process.env.GOOGLE_DRIVE_ACCESS_TOKEN);
+  const hasDriveWebhook = isConfiguredSecret(process.env.GOOGLE_DRIVE_WEBHOOK_URL);
 
   return res.status(200).json({
     ok: true,
@@ -224,10 +228,11 @@ export async function handleAnalyze(req, res) {
   const { text = '', image = null, attachment = null, focusAction = 'full', ephemeralApiKey = '' } = body;
   const media = attachment || image;
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const apiKey =
-    typeof ephemeralApiKey === 'string' && ephemeralApiKey.trim()
-      ? ephemeralApiKey.trim()
-      : (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = isConfiguredSecret(ephemeralApiKey)
+    ? ephemeralApiKey.trim()
+    : isConfiguredSecret(process.env.GEMINI_API_KEY)
+      ? process.env.GEMINI_API_KEY.trim()
+      : '';
 
   if (!apiKey) {
     return res.status(200).json({
